@@ -32,6 +32,8 @@ export default async function AccountsPage() {
     stationId: user.stationId,
     stationName: user.stationName,
     isActive: user.isActive,
+    failedLogins: user.failedLogins,
+    lockedUntil: user.lockedUntil,
     lastLogin: user.lastLogin,
   }));
 

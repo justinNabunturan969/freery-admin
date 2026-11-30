@@ -163,10 +163,13 @@ function clockTime(iso: string | null): string {
 export function GpsTest({
   deviceId,
   hours,
+  viewerRole = "STAFF",
   initial,
 }: {
   deviceId: string | null;
   hours: number | null;
+  /** The role of the signed in account. */
+  viewerRole?: string;
   initial: BenchInitial;
 }) {
   const router = useRouter();
@@ -629,7 +632,7 @@ export function GpsTest({
                   {follow ? "Stop following the receiver" : "Follow the receiver"}
                 </button>
               ) : null}
-              {receiver ? (
+              {receiver && viewerRole === "ADMIN" ? (
                 <button
                   type="button"
                   onClick={() => {

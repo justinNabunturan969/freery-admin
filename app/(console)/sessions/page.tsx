@@ -1,4 +1,5 @@
-import { getActivity, getStations, getUsers } from "@/lib/queries";
+import { auth } from "@/lib/auth";
+import { getActivity, getLiveSessions, getStations, getUsers } from "@/lib/queries";
 import {
   Card,
   CardHeader,
@@ -6,23 +7,31 @@ import {
 } from "@/components/ui/primitives";
 import { Meter, StatCard, formatDateTime, timeAgo } from "@/components/ui/stats";
 import { PageHeader } from "@/components/admin/PageHeader";
+import { SessionList } from "@/components/admin/SessionList";
 
 export const dynamic = "force-dynamic";
+
+/** How long a session lives before it has to be signed in again. */
+const SESSION_HOURS = 8;
 
 /**
  * Sessions.
  *
- * Who can sign in, who signed in last, and when the session policy expires.
- * The session is a signed token that lives for eight hours, so a staff
- * member has to sign in again the next morning.
+ * Who can sign in, who is signed in right now, and when the session policy
+ * expires. The session is a signed token that lives for eight hours, so a
+ * staff member has to sign in again the next morning.
  *
- * The master administrator and the station administrator read the same page.
+ * The master administrator and the station administrator read the same page,
+ * and more than one of them can be signed in at the same time: they live in
+ * the same console now.
  */
 export default async function SessionsPage() {
-  const [users, stations, activity] = await Promise.all([
+  const session = await auth();
+  const [users, stations, activity, live] = await Promise.all([
     getUsers(),
     getStations(),
     getActivity(200),
+    getLiveSessions(),
   ]);
 
   const signIns = activity.filter((entry) => entry.action === "LOGIN");
@@ -41,14 +50,51 @@ export default async function SessionsPage() {
   }));
   const roleTotal = roleCounts.reduce((sum, entry) => sum + entry.count, 0);
 
+  /*
+   * Who is signed in at the moment.
+   *
+   * The session is a signed token, so there is no table of sessions to read.
+   * The audit log has every sign in and every sign out, and that is enough: an
+   * account is signed in when its last sign in is newer than its last sign out
+   * and the session has not run out yet.
+   */
+  const cutoff = Date.now() - SESSION_HOURS * 60 * 60 * 1000;
+  const liveSessions = live.map((entry) => {
+    const signedInAt = entry.lastLogin ? new Date(entry.lastLogin).getTime() : 0;
+    const signedOutAt = entry.lastLogout
+      ? new Date(entry.lastLogout).getTime()
+      : 0;
+
+    return {
+      id: entry.id,
+      username: entry.username,
+      name: entry.name,
+      role: entry.role,
+      stationName: entry.stationName,
+      lastLogin: entry.lastLogin,
+      lastLogout: entry.lastLogout,
+      signedIn:
+        entry.isActive && signedInAt > signedOutAt && signedInAt > cutoff,
+    };
+  });
+
+  const signedInNow = liveSessions.filter((entry) => entry.signedIn);
+
   return (
     <>
       <PageHeader
         title="Sessions"
-        description="The accounts that can sign in, the ones that signed in today, and the session rules the server applies."
+        description="The accounts that can sign in, the ones that are signed in now, and the session rules the server applies."
       />
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard
+          label="Signed in now"
+          value={signedInNow.length}
+          unit="accounts"
+          tone="brand"
+          hint="The master administrator and the station administrators, side by side."
+        />
         <StatCard
           label="Active accounts"
           value={activeUsers.length}
@@ -67,13 +113,19 @@ export default async function SessionsPage() {
           unit="sign-ins"
           hint="A disabled account can never sign in."
         />
-        <StatCard
-          label="Session length"
-          value="8"
-          unit="hours"
-          hint="Then the staff member signs in again."
-        />
       </div>
+
+      <Card className="mt-5">
+        <CardHeader
+          title="Signed in now"
+          description="Everybody who is signed in at this moment, and who is who."
+        />
+        <SessionList
+          sessions={liveSessions}
+          viewerRole={session?.user?.role ?? "STAFF"}
+          ownUserId={session?.user?.id ?? ""}
+        />
+      </Card>
 
       <div className="mt-5 grid gap-4 lg:grid-cols-3">
         <Card>

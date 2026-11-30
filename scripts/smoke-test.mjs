@@ -698,7 +698,15 @@ async function testCounting(jars) {
   });
   check("a tap is counted", add.status, 200);
   const addData = await body(add);
-  truthy("a tap reports counted", addData.counted === true);
+  /*
+   * Whether the tap was actually counted matters for the clean up at the end.
+   * If the tap was refused, the count never went down, and putting it back
+   * would take a passenger off a boat that nobody put on. The manifest would
+   * then be one short for every run, and the next run would find the boat
+   * full and be refused too.
+   */
+  const counted = addData.counted === true;
+  truthy("a tap reports counted", counted);
   check(
     "the seat count went down by one",
     addData.seatsAvailable,
@@ -795,20 +803,22 @@ async function testCounting(jars) {
 
   await setSeats(3, spare.capacity, "smoke test, the ferry is emptied again");
 
-  // Put the count back where it was.
-  const restore = await call(`${PHONE}/api/counter/events`, {
-    jar: staff.jar,
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      ferryId: 1,
-      passengerType: "STUDENT",
-      delta: -1,
-      clientId: `smoke-restore-${Date.now()}`,
-      stationId: 1,
-    }),
-  });
-  check("the count is put back", restore.status, 200);
+  // Put the count back where it was, but only if the tap was counted.
+  if (counted) {
+    const restore = await call(`${PHONE}/api/counter/events`, {
+      jar: staff.jar,
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        ferryId: 1,
+        passengerType: "STUDENT",
+        delta: -1,
+        clientId: `smoke-restore-${Date.now()}`,
+        stationId: 1,
+      }),
+    });
+    check("the count is put back", restore.status, 200);
+  }
 
   // Leave the fleet exactly as it was, so a run never changes the example
   // data for the next one.
@@ -1774,7 +1784,8 @@ async function testReceiverNetwork() {
 
   const STATION = "SMOKE-PS";
   const SSID = "Smoke-Test-Network";
-  const PASSWORD = "smoke-test-password";
+  /* A made up password for the made up network. It is not a secret. */
+  const PASSWORD = "smoke-test-wifi";
 
   const admin = await signIn(ADMIN, ACCOUNTS.admin);
   const staff = await signIn(ADMIN, ACCOUNTS.staff);

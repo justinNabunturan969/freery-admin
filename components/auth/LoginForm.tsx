@@ -47,7 +47,15 @@ export function LoginForm({
         return;
       }
 
-      router.push(callbackUrl ?? "/");
+      /*
+       * The console is opened with a replace, not a push.
+       *
+       * A push leaves the sign in page in the history, so the back button
+       * brings it back and the forward button brings the console back, which
+       * looks as if the console signed the person in by itself. A replace puts
+       * the console where the sign in page was, and the back button leaves.
+       */
+      router.replace(callbackUrl ?? "/");
       router.refresh();
     } catch {
       setMessage("Sign in failed. Check the username and password, then try again.");

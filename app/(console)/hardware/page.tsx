@@ -1,9 +1,10 @@
+import { auth } from "@/lib/auth";
 import { getFerries, getGpsLogs, getPortStations, successRate } from "@/lib/queries";
 import { Card, CardHeader, Footnote } from "@/components/ui/primitives";
 import { Meter, StatCard, StatusPill, formatDateTime, timeAgo } from "@/components/ui/stats";
 import { PageHeader } from "@/components/admin/PageHeader";
 import { ReceiverNetworkPanel } from "@/components/admin/ReceiverNetworkPanel";
-import { MODE } from "@/lib/mode";
+import { isMasterAdmin } from "@/lib/mode";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +18,7 @@ export const dynamic = "force-dynamic";
  * The master administrator and the station administrator read the same page.
  */
 export default async function HardwarePage() {
+  const session = await auth();
   const [ferries, gpsLogs, receivers] = await Promise.all([
     getFerries(),
     getGpsLogs(50),
@@ -98,7 +100,7 @@ export default async function HardwarePage() {
        * administrator sees the state of the board in the card above, and
        * nothing that could change it.
        */}
-      {MODE === "admin" ? (
+      {isMasterAdmin(session?.user?.role) ? (
         <div className="mt-5">
           <ReceiverNetworkPanel receivers={receivers} />
         </div>

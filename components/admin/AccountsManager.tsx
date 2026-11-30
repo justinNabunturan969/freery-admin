@@ -14,6 +14,10 @@ export interface AccountRow {
   stationId: number | null;
   stationName: string | null;
   isActive: boolean;
+  /** How many wrong passwords in a row the account has had. */
+  failedLogins: number;
+  /** When the lock runs out, if the account is locked. */
+  lockedUntil: string | null;
   lastLogin: string | null;
 }
 
@@ -207,6 +211,29 @@ export function AccountsManager({
     if (result.ok) startTransition(() => router.refresh());
   }
 
+  /**
+   * Let a locked account back in.
+   *
+   * The lock is there to stop a password from being guessed. It is also the
+   * reason a person who cannot remember the password cannot get in, and the
+   * master administrator can lift it straight away.
+   */
+  async function unlockAccount(user: AccountRow) {
+    setMessage(null);
+    const result = await sendJson("/api/admin/users/unlock", { id: user.id }, "POST");
+    setMessage({
+      tone: result.ok ? "good" : "bad",
+      text: result.ok ? `${user.name} can sign in again.` : result.message,
+    });
+    if (result.ok) startTransition(() => router.refresh());
+  }
+
+  /** True while the account is locked out. */
+  function isLocked(user: AccountRow): boolean {
+    if (!user.lockedUntil) return false;
+    return new Date(user.lockedUntil).getTime() > Date.now();
+  }
+
   function roleLabel(value: string): string {
     if (value === "ADMIN") return "Master administrator";
     return "Station administrator";
@@ -336,6 +363,12 @@ export function AccountsManager({
                       Disabled
                     </span>
                   )}
+                  {isLocked(user) ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#fdf1e3] px-2 py-0.5 text-[11px] font-semibold text-[#8a430a]">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#c2611c]" aria-hidden="true" />
+                      Locked until {formatDate(user.lockedUntil as string)} · {formatTime(user.lockedUntil as string)}
+                    </span>
+                  ) : null}
                 </div>
               </div>
 
@@ -431,6 +464,16 @@ export function AccountsManager({
                   >
                     Edit
                   </Button>
+                  {isLocked(user) ? (
+                    <Button
+                      variant="primary"
+                      onClick={() => unlockAccount(user)}
+                      disabled={!isManager}
+                      className="px-3 text-xs"
+                    >
+                      Unlock
+                    </Button>
+                  ) : null}
                   <Button
                     variant={user.isActive ? "secondary" : "primary"}
                     onClick={() => toggleActive(user)}

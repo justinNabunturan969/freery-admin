@@ -1,6 +1,7 @@
 import { auth } from "@/lib/auth";
 import { fail, ok } from "@/lib/api";
 import { getGpsDevices, getReceiverAnalysis, removeReceiver } from "@/lib/queries";
+import { isMasterAdmin } from "@/lib/mode";
 import type { ReceiverAnalysis } from "@/lib/accuracy";
 import { formatDateTime } from "@/lib/format";
 
@@ -32,10 +33,18 @@ export const dynamic = "force-dynamic";
  * It takes the receiver, the place it was marked and the positions it recorded
  * off the bench. It is how a test run is cleared before the next one, and how
  * the test suite leaves the database the way it found it.
+ *
+ * It is the master administrator's job. The positions are the record of the
+ * measurement, and a station administrator clears its own bench, not the one
+ * at the head station.
  */
 export async function DELETE(request: Request) {
   const session = await auth();
   if (!session?.user) return fail("Not signed in", 401);
+
+  if (!isMasterAdmin(session.user.role)) {
+    return fail("Only the master administrator can clear the bench", 403);
+  }
 
   const { searchParams } = new URL(request.url);
   const deviceId = searchParams.get("deviceId");

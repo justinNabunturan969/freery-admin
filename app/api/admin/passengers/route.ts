@@ -10,6 +10,16 @@ export const dynamic = "force-dynamic";
 
 /** The passenger manifest, the counts the admin screens show and export. */
 export async function GET() {
+  /*
+   * The session is read here, on the server, and not only in the middleware.
+   *
+   * The middleware runs on the edge and cannot reach the database, so it does
+   * not know that a session was ended. A route that reads the session itself
+   * does know, so an ended session stops working here as well.
+   */
+  const session = await auth();
+  if (!session?.user) return fail("Not signed in", 401);
+
   const manifest = await getManifest();
   return ok({ manifest });
 }

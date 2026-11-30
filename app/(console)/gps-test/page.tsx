@@ -1,3 +1,4 @@
+import { auth } from "@/lib/auth";
 import { getGpsDevices, getReceiverAnalysis } from "@/lib/queries";
 import {
   Card,
@@ -49,6 +50,7 @@ export default async function GpsTestPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const params = await searchParams;
+  const session = await auth();
 
   const askedDevice = first(params.deviceId).trim();
   const hours = numberOrNull(first(params.hours));
@@ -196,6 +198,7 @@ export default async function GpsTestPage({
       <GpsTest
         deviceId={deviceId}
         hours={hours}
+        viewerRole={session?.user?.role ?? "STAFF"}
         initial={{
           receivers,
           deviceId,

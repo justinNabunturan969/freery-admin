@@ -91,6 +91,47 @@ export interface UserRow {
   lastLogin: string | null;
 }
 
+/**
+ * One account, and where its session stands.
+ *
+ * The session is a signed token, so there is no table of sessions to read.
+ * The audit log has every sign in and every sign out, and that is enough:
+ * an account is signed in when its last sign in is newer than its last sign
+ * out, and the session has not run out yet.
+ */
+export interface LiveSessionRow {
+  id: number;
+  username: string;
+  name: string;
+  role: string;
+  stationId: number | null;
+  stationName: string | null;
+  isActive: boolean;
+  lastLogin: string | null;
+  lastLogout: string | null;
+}
+
+/**
+ * Who is signed in right now, and who was.
+ *
+ * Every account is listed, so the master administrator sees the station
+ * administrators and the master administrators side by side. That is the point
+ * of the console now: one place, several people, each with their own view.
+ */
+export async function getLiveSessions(): Promise<LiveSessionRow[]> {
+  return query<LiveSessionRow>(
+    `SELECT u.id, u.username, u.name, u.role, u."stationId",
+            s.name AS "stationName", u."isActive",
+            (SELECT max(a."createdAt") FROM "ActivityLog" a
+              WHERE a."userId" = u.id AND a.action = 'LOGIN') AS "lastLogin",
+            (SELECT max(a."createdAt") FROM "ActivityLog" a
+              WHERE a."userId" = u.id AND a.action = 'LOGOUT') AS "lastLogout"
+     FROM "User" u
+     LEFT JOIN "Station" s ON s.id = u."stationId"
+     ORDER BY u.id`,
+  );
+}
+
 export interface GpsLogRow {
   id: number;
   /** The boat, when the position came from a boat. */

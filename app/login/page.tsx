@@ -1,8 +1,6 @@
 import type { Metadata } from "next";
-import { auth } from "@/lib/auth";
 import { MODE } from "@/lib/mode";
 import { LoginForm } from "@/components/auth/LoginForm";
-import { SignOutButton } from "@/components/admin/SignOutButton";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +8,34 @@ export const metadata: Metadata = {
   title: "Sign in",
 };
 
+/**
+ * A place to come back to after signing in.
+ *
+ * The address arrives in the query string, so it is not trusted. Only a path
+ * inside the console is followed: anything else, including a path that starts
+ * with a second slash or a backslash, would send the person off to another
+ * site the moment they signed in.
+ */
+function safeCallback(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  if (!value.startsWith("/")) return undefined;
+  if (value.includes("\\")) return undefined;
+  if (value.startsWith("//")) return undefined;
+  return value;
+}
+
+/**
+ * The sign in page.
+ *
+ * It is the front door of the console, and everybody who uses the console
+ * comes through it: the master administrator, who manages the ferries, the
+ * stations and the accounts, and the station administrator, who counts
+ * passengers at their own station.
+ *
+ * The account that is signed in never stays on this page. The middleware sends
+ * it to the page it belongs to, so the back button leaves the console instead
+ * of coming back to a sign in form.
+ */
 export default async function LoginPage({
   searchParams,
 }: {
@@ -17,19 +43,6 @@ export default async function LoginPage({
 }) {
   const { error, callbackUrl } = await searchParams;
   const counter = MODE === "counter";
-
-  /*
-   * A station account that is signed in on the head station console.
-   *
-   * The console belongs to the master administrator, so the pages send a
-   * station account back here. This says so plainly, and gives the way
-   * forward, instead of leaving the person on a page that keeps reloading
-   * with no explanation.
-   */
-  const session = await auth();
-  const account = session?.user;
-  const wrongConsole =
-    !counter && Boolean(account) && account?.role !== "ADMIN";
 
   return (
     <main className="flex min-h-screen flex-col items-center justify-center px-4 py-10">
@@ -48,35 +61,14 @@ export default async function LoginPage({
           <p className="mt-1.5 text-sm leading-relaxed text-ink-muted">
             {counter
               ? "Station staff sign in to count passengers at their own station."
-              : "Head station sign in to manage ferries, stations, accounts and logs."}
+              : "Sign in to run the console. The master administrator manages the ferries, the stations and the accounts. A station administrator counts passengers at their own station."}
           </p>
         </div>
-
-        {wrongConsole ? (
-          <div
-            role="alert"
-            className="mb-4 rounded-2xl border border-[#f3d3d1] bg-[#fdeceb] p-5 text-sm leading-relaxed text-[#8f2c24]"
-          >
-            <p className="font-semibold">
-              This console is for the master administrator.
-            </p>
-            <p className="mt-1.5">
-              You are signed in as{" "}
-              <strong>{account?.username ?? "a station account"}</strong>. Station
-              accounts sign in to the station app on their own station, not to
-              this console. Sign in with the master administrator account below,
-              or sign out first.
-            </p>
-            <div className="mt-3">
-              <SignOutButton label="Sign out" />
-            </div>
-          </div>
-        ) : null}
 
         <div className="rounded-2xl border border-line bg-white p-6 shadow-card">
           <LoginForm
             error={error}
-            callbackUrl={callbackUrl}
+            callbackUrl={safeCallback(callbackUrl)}
             mode={counter ? "counter" : "admin"}
           />
         </div>

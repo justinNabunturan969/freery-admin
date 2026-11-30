@@ -32,12 +32,37 @@ export function isCounterMode(): boolean {
 export const ADMIN_ONLY_PREFIXES = ["/api/ingest"];
 
 /**
- * Route prefixes that only exist in the station mode.
+ * Route prefixes that belong to the station side of the system.
  *
  * The counting API and the two station only pages, the counter screen and the
  * hub that links to the rest of the station pages.
+ *
+ * The head station console serves them as well now. The station administrator
+ * and the master administrator live in the same console, and the counting
+ * screen is the station administrator's own page.
  */
 export const COUNTER_ONLY_PREFIXES = ["/api/counter", "/counter", "/more"];
+
+/**
+ * The master administrator.
+ *
+ * The role decides what an account may do. The mode decides which pages
+ * exist at all.
+ */
+export function isMasterAdmin(role: string | undefined | null): boolean {
+  return role === "ADMIN";
+}
+
+/**
+ * Where an account lands after signing in.
+ *
+ * The master administrator lands on the fleet, because the fleet is the whole
+ * system. A station administrator lands on the counting screen, because that
+ * is the station's job.
+ */
+export function homePathForRole(role: string | undefined | null): string {
+  return isMasterAdmin(role) ? "/overview" : "/counter";
+}
 
 /**
  * The routes a device calls for itself.

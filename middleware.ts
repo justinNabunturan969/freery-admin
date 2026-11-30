@@ -5,8 +5,9 @@ import {
   MODE,
   DEVICE_PREFIXES,
   canEditFleet,
+  homePathForRole,
   isAdminPath,
-  isCounterPath,
+  isMasterAdmin,
   requestHostIsAllowed,
 } from "@/lib/mode";
 
@@ -17,14 +18,21 @@ import {
  * middleware runs on the edge runtime and cannot open a database connection.
  *
  * The rules, in order:
- *   1. A route that belongs to the other mode answers "not found". It is not
- *      a redirect and it is not a login page, so the other mode has nothing
- *      to probe.
+ *   1. The station process never serves the head station's ingest route. The
+ *      head station process serves it and nothing else changes with the mode:
+ *      the station administrator and the master administrator now live in the
+ *      same console, so the counting screen is open to both.
  *   2. The device routes are public, they carry their own device key.
  *   3. Everything else needs a session.
- *   4. The admin process is for the head administrator and the researcher.
- *      The station process is for the staff accounts.
- *   5. In the admin process, only the head station PC may open a page.
+ *   4. A signed in account is never left sitting on the sign in page. It goes
+ *      to the page it belongs to, which is what makes the back button leave
+ *      the console instead of coming back to a sign in form.
+ *   5. The role decides what an account may do. A station administrator may
+ *      read, may count at its own station and may manage the accounts of its
+ *      own station. Everything that changes the fleet, the stations or the
+ *      head station's own boards is refused here, again in the route handler,
+ *      and by the database.
+ *   6. In the admin process, only the head station PC may open a page.
  */
 
 const { auth } = NextAuth(authConfig);
@@ -41,10 +49,10 @@ export default auth((request: NextAuthRequest) => {
   const { pathname } = request.nextUrl;
   const session = request.auth?.user;
   const role = session?.role;
+  const isManager = isMasterAdmin(role);
 
-  // 1. Mode separation.
+  // 1. The station process never serves the head station's ingest route.
   if (MODE === "counter" && isAdminPath(pathname)) return notFound();
-  if (MODE === "admin" && isCounterPath(pathname)) return notFound();
 
   // 2. The device routes carry their own key, so they have no session.
   if (
@@ -71,28 +79,43 @@ export default auth((request: NextAuthRequest) => {
     return NextResponse.redirect(url);
   }
 
-  // 4. Role checks on the server, for every protected route.
+  // 4. A signed in account does not stay on the sign in page.
   //
-  // The admin console is for the master administrator only. The station
-  // process is for the station administrators, and the master administrator
-  // may open it as well.
+  //    The sign in page left in the history is what made the back button
+  //    look like it had signed the person in again: back went to the sign in
+  //    form and forward came back to the console. The account is sent to its
+  //    own page instead, and the sign in page is left behind for the people
+  //    who are not signed in.
+  if (pathname === "/login") {
+    return NextResponse.redirect(
+      new URL(homePathForRole(role), request.nextUrl),
+    );
+  }
+
+  // 5. Role checks on the server, for every protected route.
   //
-  // Changing a ferry or a station is the master administrator's job only. The
-  // station accounts may read everything and write everything else, but the
-  // two fleet write routes are refused here, again in the route handler, and
-  // by the database role.
-  const isManager = role === "ADMIN";
+  //    Changing a ferry or a station is the master administrator's job only.
+  //    The station accounts may read everything and write everything else, but
+  //    the two fleet write routes are refused here, again in the route
+  //    handler, and by the database role.
   const isWrite = request.method !== "GET" && request.method !== "HEAD";
 
-  if (MODE === "admin") {
-    if (pathname.startsWith("/api/admin") && !isManager) {
-      return NextResponse.json({ error: "Not allowed" }, { status: 403 });
-    }
-    if (pathname.startsWith("/api/counter") && role !== "STAFF" && role !== "ADMIN") {
-      return NextResponse.json({ error: "Not allowed" }, { status: 403 });
-    }
-  } else {
-    if (pathname.startsWith("/api/counter") && role !== "STAFF" && role !== "ADMIN") {
+  if (pathname.startsWith("/api/counter") && role !== "STAFF" && role !== "ADMIN") {
+    return NextResponse.json({ error: "Not allowed" }, { status: 403 });
+  }
+
+  if (pathname.startsWith("/api/admin") && !isManager) {
+    /*
+     * A station administrator may read the console, may count at its own
+     * station, may mark where a receiver really is and may manage the
+     * accounts of its own station. It may not change the fleet, the stations,
+     * the receivers or the head station's network.
+     */
+    const isRead = !isWrite;
+    const isOwnAccounts = pathname === "/api/admin/users";
+    const isBenchMark = pathname === "/api/admin/gps-reference";
+
+    if (!isRead && !isOwnAccounts && !isBenchMark) {
       return NextResponse.json({ error: "Not allowed" }, { status: 403 });
     }
   }
@@ -108,25 +131,7 @@ export default auth((request: NextAuthRequest) => {
     );
   }
 
-  // Station accounts use the station process, not the admin console.
-  if (
-    MODE === "admin" &&
-    !pathname.startsWith("/api/") &&
-    role !== "ADMIN"
-  ) {
-    /*
-     * The sign in page is where they land, and it must not send them back
-     * again. A redirect from the sign in page to the sign in page is a loop:
-     * the browser follows it until it gives up with "too many redirects", and
-     * the console looks broken with no way out. The sign in page says why the
-     * account is not welcome here, and offers the way forward.
-     */
-    if (pathname === "/login") return NextResponse.next();
-
-    return NextResponse.redirect(new URL("/login", request.nextUrl));
-  }
-
-  // 5. In the admin process, only the head station PC may open a page.
+  // 6. In the admin process, only the head station PC may open a page.
   //    The station process is reached from the stations themselves, so it has
   //    no host restriction. It is protected by the login and by the tunnel.
   if (
@@ -140,7 +145,20 @@ export default auth((request: NextAuthRequest) => {
     );
   }
 
-  return NextResponse.next();
+  const response = NextResponse.next();
+
+  /*
+   * The console is never kept in the browser's cache.
+   *
+   * Without this, the back button can bring a signed in page back after the
+   * person has signed out, and the page looks as if it never signed them out
+   * at all. The console holds live data, so it is fetched again every time.
+   */
+  if (!pathname.startsWith("/api/")) {
+    response.headers.set("Cache-Control", "no-store");
+  }
+
+  return response;
 });
 
 export const config = {
