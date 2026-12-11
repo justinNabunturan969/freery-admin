@@ -1,6 +1,6 @@
 import { createStationSchema, updateStationSchema } from "@freery/shared";
 import { auth } from "@/lib/auth";
-import { query, queryOne } from "@/lib/db";
+import { query, queryOne, transaction } from "@/lib/db";
 import { fail, firstIssue, ok, readJson } from "@/lib/api";
 import { logActivity } from "@/lib/audit";
 import { canEditFleet } from "@/lib/mode";
@@ -117,24 +117,33 @@ export async function DELETE(request: Request) {
   const id = Number(new URL(request.url).searchParams.get("id"));
   if (!Number.isInteger(id) || id <= 0) return fail("Which station?", 400);
 
-  const station = await queryOne<{ id: number; name: string }>(
-    `SELECT id, name FROM "Station" WHERE id = $1`,
-    [id],
-  );
-  if (!station) return fail("Unknown station", 404);
-
-  const used = await queryOne<{ events: number }>(
-    `SELECT count(*)::int AS events FROM "PassengerEvent" WHERE "stationId" = $1`,
-    [id],
-  );
-  if ((used?.events ?? 0) > 0) {
-    return fail(
-      "This station has already counted passengers, so it keeps its counts. Close it instead.",
-      409,
+  const removal = await transaction(async (client) => {
+    const stationResult = await client.query<{ id: number; name: string }>(
+      `SELECT id, name FROM "Station" WHERE id = $1 FOR UPDATE`,
+      [id],
     );
-  }
+    const station = stationResult.rows[0];
+    if (!station) return { status: 404 as const, error: "Unknown station" };
 
-  await query(`DELETE FROM "Station" WHERE id = $1`, [id]);
+    const usedResult = await client.query<{ events: number; accounts: number }>(
+      `SELECT (SELECT count(*)::int FROM "PassengerEvent" WHERE "stationId" = $1) AS events,
+              (SELECT count(*)::int FROM "User" WHERE "stationId" = $1) AS accounts`,
+      [id],
+    );
+    const usage = usedResult.rows[0];
+    if ((usage?.events ?? 0) > 0 || (usage?.accounts ?? 0) > 0) {
+      return {
+        status: 409 as const,
+        error: "This station has passenger history or assigned accounts. Reassign its accounts and close it instead.",
+      };
+    }
+
+    await client.query(`DELETE FROM "Station" WHERE id = $1`, [id]);
+    return { station };
+  });
+
+  if ("error" in removal) return fail(removal.error ?? "The station could not be removed", removal.status);
+  const station = removal.station;
 
   await logActivity({
     userId: Number(user.id),

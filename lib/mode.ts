@@ -126,19 +126,26 @@ export function allowedAdminHosts(): string[] {
 }
 
 /**
- * True when the request comes from an allowed host. The host header is used
- * because it is available in middleware, where the client address is not.
+ * True when the request host is in the admin allowlist. Caller-supplied
+ * forwarded headers are not used for this decision.
  */
 export function requestHostIsAllowed(
   request: { headers: Headers },
   allowed = allowedAdminHosts(),
 ): boolean {
-  const host = (request.headers.get("host") ?? "").toLowerCase();
-  const hostname = host.split(":")[0] ?? "";
-  const forwarded = (request.headers.get("x-forwarded-for") ?? "")
-    .split(",")[0]
-    ?.trim()
-    .toLowerCase();
+  const normalizeHost = (value: string): string => {
+    const host = value.trim().toLowerCase();
+    if (host.startsWith("[")) {
+      const closingBracket = host.indexOf("]");
+      return closingBracket < 0 ? host : host.slice(1, closingBracket);
+    }
+    return host.replace(/:\d+$/, "").replace(/\.$/, "");
+  };
 
-  return allowed.includes(hostname) || (forwarded ? allowed.includes(forwarded) : false);
+  const host = normalizeHost(request.headers.get("host") ?? "");
+  const allowedHosts = allowed.map(normalizeHost);
+
+  // Forwarded client headers may be supplied by the caller unless a trusted
+  // proxy sanitizes them. The admin host check only trusts the request host.
+  return allowedHosts.includes(host);
 }

@@ -25,7 +25,7 @@ of the server that runs this app, never in the repository.
 | `DATABASE_POOL_MAX` | How many connections to keep open |
 | `AUTH_SECRET` | The key that signs the login cookie |
 | `ADMIN_MODE` | `admin` for the console |
-| `ADMIN_ALLOWED_HOSTS` | The addresses allowed to open a page |
+| `ADMIN_ALLOWED_HOSTS` | The hostnames or IP addresses used in the admin page URL |
 | `DEVICE_API_KEY` | The key the receiver sends with every packet |
 
 ## How to build it

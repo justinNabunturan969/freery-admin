@@ -1,6 +1,6 @@
 import { passengerCorrectionSchema } from "@freery/shared";
 import { auth } from "@/lib/auth";
-import { query, queryOne, transaction } from "@/lib/db";
+import { transaction } from "@/lib/db";
 import { fail, firstIssue, ok, readJson } from "@/lib/api";
 import { logActivity } from "@/lib/audit";
 import { getManifest } from "@/lib/queries";
@@ -46,41 +46,55 @@ export async function PATCH(request: Request) {
 
   const { ferryId, stationId, passengerType, onBoard, reason, occurredAt } = parsed.data;
 
-  const ferry = await queryOne<{ id: number; name: string; capacity: number; seatsAvailable: number }>(
-    `SELECT id, name, capacity, "seatsAvailable" FROM "Ferry" WHERE id = $1`,
-    [ferryId],
-  );
-  if (!ferry) return fail("Unknown ferry", 404);
+  const correction = await transaction(async (client) => {
+    const ferryResult = await client.query<{
+      id: number;
+      name: string;
+      capacity: number;
+    }>(
+      `SELECT id, name, capacity FROM "Ferry" WHERE id = $1 FOR UPDATE`,
+      [ferryId],
+    );
+    const ferry = ferryResult.rows[0];
+    if (!ferry) return { status: 404, error: "Unknown ferry" };
 
-  const station = await queryOne<{ id: number; name: string }>(
-    `SELECT id, name FROM "Station" WHERE id = $1`,
-    [stationId],
-  );
-  if (!station) return fail("Unknown station", 404);
+    const stationResult = await client.query<{ id: number; name: string }>(
+      `SELECT id, name FROM "Station" WHERE id = $1`,
+      [stationId],
+    );
+    const station = stationResult.rows[0];
+    if (!station) return { status: 404, error: "Unknown station" };
 
-  const current = await queryOne<{ onBoard: number }>(
-    `SELECT COALESCE(sum(delta), 0)::int AS "onBoard"
-     FROM "PassengerEvent"
-     WHERE "ferryId" = $1 AND "stationId" = $2 AND "passengerType" = $3`,
-    [ferryId, stationId, passengerType],
-  );
-  const recorded = current?.onBoard ?? 0;
-  const difference = onBoard - recorded;
+    const totalsResult = await client.query<{
+      totalOnBoard: number;
+      recorded: number;
+    }>(
+      `SELECT COALESCE(sum(delta), 0)::int AS "totalOnBoard",
+              COALESCE(sum(delta) FILTER (
+                WHERE "stationId" = $2 AND "passengerType" = $3
+              ), 0)::int AS recorded
+       FROM "PassengerEvent"
+       WHERE "ferryId" = $1`,
+      [ferryId, stationId, passengerType],
+    );
+    const totalOnBoard = totalsResult.rows[0]?.totalOnBoard ?? 0;
+    const recorded = totalsResult.rows[0]?.recorded ?? 0;
+    const difference = onBoard - recorded;
 
-  if (difference === 0) {
-    return ok({ changed: false, onBoard: recorded });
-  }
+    if (difference === 0) {
+      return { changed: false as const, recorded };
+    }
 
-  // The corrected total must still fit on the ferry.
-  const seatsAfter = ferry.seatsAvailable - difference;
-  if (seatsAfter < 0) {
-    return fail("The corrected count would put more passengers aboard than the ferry can carry", 409);
-  }
-  if (seatsAfter > ferry.capacity) {
-    return fail("The corrected count cannot be above the capacity", 409);
-  }
+    // Recompute free seats from the event log while holding the same ferry
+    // lock used by counter taps. This prevents a concurrent tap being lost.
+    const correctedTotal = totalOnBoard + difference;
+    if (correctedTotal < 0 || correctedTotal > ferry.capacity) {
+      return {
+        status: 409,
+        error: "The corrected count would put more passengers aboard than the ferry can carry",
+      };
+    }
 
-  await transaction(async (client) => {
     await client.query(
       `INSERT INTO "PassengerEvent"
          ("ferryId", "stationId", "userId", "passengerType", delta, "clientId", "createdAt")
@@ -118,9 +132,24 @@ export async function PATCH(request: Request) {
 
     await client.query(
       `UPDATE "Ferry" SET "seatsAvailable" = $2, "updatedAt" = now() WHERE id = $1`,
-      [ferryId, seatsAfter],
+      [ferryId, ferry.capacity - correctedTotal],
     );
+
+    return {
+      changed: true as const,
+      recorded,
+      difference,
+      ferryName: ferry.name,
+      stationName: station.name,
+    };
   });
+
+  if ("error" in correction) {
+    return fail(correction.error ?? "The passenger count could not be corrected", correction.status);
+  }
+  if (!correction.changed) {
+    return ok({ changed: false, onBoard: correction.recorded });
+  }
 
   await logActivity({
     userId: Number(user.id),
@@ -130,12 +159,12 @@ export async function PATCH(request: Request) {
     entityId: ferryId,
     reason,
     details: {
-      ferry: ferry.name,
-      station: station.name,
+      ferry: correction.ferryName,
+      station: correction.stationName,
       passengerType,
-      from: recorded,
+      from: correction.recorded,
       to: onBoard,
-      difference,
+      difference: correction.difference,
     },
   });
 

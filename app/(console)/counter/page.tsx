@@ -35,9 +35,8 @@ export default async function CounterPage() {
     id: number;
     name: string;
     capacity: number;
-    seatsAvailable: number;
   }>(
-    `SELECT id, name, capacity, "seatsAvailable"
+    `SELECT id, name, capacity
      FROM "Ferry" WHERE "inOperation" IS TRUE ORDER BY id`,
   );
 
@@ -86,7 +85,10 @@ export default async function CounterPage() {
           id: ferry.id,
           name: ferry.name,
           capacity: ferry.capacity,
-          seatsAvailable: ferry.seatsAvailable,
+          seatsAvailable: Math.min(
+            ferry.capacity,
+            Math.max(0, ferry.capacity - onBoard),
+          ),
           onBoard,
           counts: ferryCounts,
         };

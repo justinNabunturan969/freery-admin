@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   PASSENGER_TYPES,
@@ -23,6 +23,14 @@ export interface AdminCounterStation {
   name: string;
 }
 
+type RetryCount = {
+  ferryId: number;
+  passengerType: PassengerType;
+  delta: 1 | -1;
+  stationId: number;
+  clientId: string;
+};
+
 /**
  * Passenger counting for the master administrator.
  *
@@ -38,13 +46,53 @@ export function AdminCounterCard({
   stations: AdminCounterStation[];
 }) {
   const router = useRouter();
+  const retryStorageKey = "freery:admin-counter-retry";
   const [ferries, setFerries] = useState(initialFerries);
   const [stationId, setStationId] = useState(stations[0]?.id ?? 0);
   const [ferryId, setFerryId] = useState(initialFerries[0]?.id ?? 0);
   const [passengerType, setPassengerType] = useState<PassengerType>("STUDENT");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState<RetryCount | null>(null);
+  const [retryReady, setRetryReady] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
+
+  useEffect(() => {
+    setFerries(initialFerries);
+  }, [initialFerries]);
+
+  useEffect(() => {
+    try {
+      const stored = window.sessionStorage.getItem(retryStorageKey);
+      if (!stored) return;
+      const action = JSON.parse(stored) as RetryCount;
+      if (!action.clientId || !action.ferryId || !action.passengerType) return;
+      setRetryCount(action);
+      setError("A previous count could not be confirmed. Retry the same request safely.");
+    } catch {
+      // Ignore malformed or unavailable session storage.
+    } finally {
+      setRetryReady(true);
+    }
+  }, [retryStorageKey]);
+
+  function rememberRetry(action: RetryCount) {
+    setRetryCount(action);
+    try {
+      window.sessionStorage.setItem(retryStorageKey, JSON.stringify(action));
+    } catch {
+      // The in-memory retry still works when session storage is unavailable.
+    }
+  }
+
+  function clearRetry() {
+    setRetryCount(null);
+    try {
+      window.sessionStorage.removeItem(retryStorageKey);
+    } catch {
+      // The saved request is already resolved; storage cleanup is best effort.
+    }
+  }
 
   const selected = useMemo(
     () => ferries.find((ferry) => ferry.id === ferryId) ?? ferries[0],
@@ -54,8 +102,11 @@ export function AdminCounterCard({
   const typeCount = useMemo(() => {
     if (!selected) return 0;
     return (
-      selected.counts.find((count) => count.passengerType === passengerType)
-        ?.onBoard ?? 0
+      Math.max(
+        0,
+        selected.counts.find((count) => count.passengerType === passengerType)
+          ?.onBoard ?? 0,
+      )
     );
   }, [selected, passengerType]);
 
@@ -83,65 +134,99 @@ export function AdminCounterCard({
         ...ferry,
         counts,
         onBoard,
-        seatsAvailable: Math.max(0, ferry.capacity - onBoard),
+        seatsAvailable: Math.min(
+          ferry.capacity,
+          Math.max(0, ferry.capacity - onBoard),
+        ),
       };
     });
   }
 
-  async function send(delta: 1 | -1) {
-    if (pending || !selected || !stationId) return;
+  async function send(delta: 1 | -1, retry?: RetryCount) {
+    if (!retryReady || pending || (!retry && (!selected || !stationId))) return;
     setPending(true);
     setError(null);
     setSaved(null);
 
     const snapshot = ferries;
-    setFerries(applyDelta(ferries, selected.id, passengerType, delta));
+    const action: RetryCount = retry ?? {
+      ferryId: selected!.id,
+      passengerType,
+      delta,
+      stationId,
+      clientId: `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`,
+    };
+    setRetryCount(null);
+    setFerries(applyDelta(ferries, action.ferryId, action.passengerType, action.delta));
+    const previousTypeOnBoard =
+      snapshot
+        .find((ferry) => ferry.id === action.ferryId)
+        ?.counts.find((count) => count.passengerType === action.passengerType)
+        ?.onBoard ?? 0;
 
     try {
       const response = await fetch("/api/counter/events", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          ferryId: selected.id,
-          passengerType,
-          delta,
-          stationId,
-          clientId: `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`,
+          ferryId: action.ferryId,
+          passengerType: action.passengerType,
+          delta: action.delta,
+          stationId: action.stationId,
+          clientId: action.clientId,
         }),
       });
       const data = (await response.json().catch(() => ({}))) as {
         error?: string;
         seatsAvailable?: number;
         onBoard?: number;
+        typeOnBoard?: number;
       };
 
       if (!response.ok) {
         setFerries(snapshot);
         setError(data.error ?? "Not saved, try again");
+        if (response.status >= 500) rememberRetry(action);
+        else clearRetry();
         setPending(false);
         return;
       }
 
       setFerries((current) =>
         current.map((ferry) => {
-          if (ferry.id !== selected.id) return ferry;
+          if (ferry.id !== action.ferryId) return ferry;
           const seats =
             typeof data.seatsAvailable === "number"
               ? data.seatsAvailable
               : ferry.seatsAvailable;
-          const onBoard =
-            typeof data.onBoard === "number"
-              ? data.onBoard
-              : Math.max(0, ferry.capacity - seats);
-          return { ...ferry, seatsAvailable: seats, onBoard };
+          const counts = [...ferry.counts];
+          const index = counts.findIndex(
+            (count) => count.passengerType === action.passengerType,
+          );
+          const typeOnBoard =
+            data.typeOnBoard ??
+            Math.max(0, previousTypeOnBoard + action.delta);
+          if (index >= 0) {
+            counts[index] = { passengerType: action.passengerType, onBoard: typeOnBoard };
+          } else {
+            counts.push({ passengerType: action.passengerType, onBoard: typeOnBoard });
+          }
+          return {
+            ...ferry,
+            counts,
+            seatsAvailable: seats,
+            onBoard: data.onBoard ?? ferry.onBoard,
+          };
         }),
       );
-      setSaved(delta > 0 ? "Passenger added." : "Passenger removed.");
+      clearRetry();
+      setSaved(action.delta > 0 ? "Passenger added." : "Passenger removed.");
       setPending(false);
       router.refresh();
     } catch {
       setFerries(snapshot);
       setError("Not saved, try again. The station PC could not be reached.");
+      rememberRetry(action);
       setPending(false);
     }
   }
@@ -271,7 +356,7 @@ export function AdminCounterCard({
             <button
               type="button"
               onClick={() => send(-1)}
-              disabled={pending}
+              disabled={!retryReady || pending || retryCount !== null || typeCount <= 0}
               aria-label={`Remove one ${PASSENGER_TYPE_LABELS[passengerType].toLowerCase()}`}
               className="min-h-[60px] rounded-2xl border-2 border-line bg-white text-2xl font-semibold text-ink-strong transition-colors hover:border-brand-300 hover:bg-brand-50 disabled:opacity-50"
             >
@@ -280,7 +365,7 @@ export function AdminCounterCard({
             <button
               type="button"
               onClick={() => send(1)}
-              disabled={pending}
+              disabled={!retryReady || pending || retryCount !== null}
               aria-label={`Add one ${PASSENGER_TYPE_LABELS[passengerType].toLowerCase()}`}
               className="min-h-[60px] rounded-2xl bg-brand-500 text-2xl font-semibold text-white transition-colors hover:bg-brand-600 disabled:opacity-50"
             >
@@ -289,12 +374,22 @@ export function AdminCounterCard({
           </div>
 
           {error ? (
-            <p
+            <div
               role="alert"
               className="mt-3 rounded-xl border border-[#f3d3d1] bg-[#fdeceb] px-3 py-2 text-center text-sm text-[#8f2c24]"
             >
-              {error}
-            </p>
+              <p>{error}</p>
+              {retryCount ? (
+                <button
+                  type="button"
+                  onClick={() => send(retryCount.delta, retryCount)}
+                  disabled={pending}
+                  className="mt-2 min-h-[40px] rounded-lg border border-[#d89c98] bg-white px-3 text-sm font-semibold disabled:opacity-50"
+                >
+                  Retry same count safely
+                </button>
+              ) : null}
+            </div>
           ) : null}
           {saved && !error ? (
             <p

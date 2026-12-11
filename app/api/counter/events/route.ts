@@ -14,7 +14,8 @@ export const dynamic = "force-dynamic";
  * The server rules:
  *   - a station administrator counts at their own station, never at another
  *   - the master administrator can count at any station
- *   - the count cannot go below zero or above the capacity
+ *   - neither the ferry total nor a passenger type can go below zero or above
+ *     the capacity
  *   - every tap carries a client id, so a retried tap is counted once
  *   - the seat count is updated in the same step as the event
  *
@@ -75,8 +76,10 @@ export async function POST(request: Request) {
         name: string;
         capacity: number;
         seatsAvailable: number;
+        inOperation: boolean;
       }>(
-        `SELECT id, name, capacity, "seatsAvailable" FROM "Ferry" WHERE id = $1 FOR UPDATE`,
+        `SELECT id, name, capacity, "seatsAvailable", "inOperation"
+         FROM "Ferry" WHERE id = $1 FOR UPDATE`,
         [ferryId],
       );
       const ferry = ferryResult.rows[0];
@@ -84,38 +87,106 @@ export async function POST(request: Request) {
         return { status: 404, body: { error: "Unknown ferry" } };
       }
 
+      const totalsResult = await client.query<{
+        onBoard: number;
+        typeOnBoard: number;
+      }>(
+        `SELECT COALESCE(sum(delta), 0)::int AS "onBoard",
+                COALESCE(sum(delta) FILTER (WHERE "passengerType" = $2), 0)::int AS "typeOnBoard"
+         FROM "PassengerEvent"
+         WHERE "ferryId" = $1`,
+        [ferryId, passengerType],
+      );
+      const currentOnBoard = totalsResult.rows[0]?.onBoard ?? 0;
+      const currentTypeOnBoard = totalsResult.rows[0]?.typeOnBoard ?? 0;
+      if (currentOnBoard < 0 || currentOnBoard > ferry.capacity) {
+        return {
+          status: 409,
+          body: { error: "The passenger manifest needs a master-admin correction before counting can continue" },
+        };
+      }
+
+      const currentSeats = ferry.capacity - currentOnBoard;
+
+      // A retry uses the same client id. Look it up before validating the
+      // delta, because the original event may already have changed the count.
+      const existingResult = await client.query<{
+        ferryId: number;
+        stationId: number;
+        userId: number | null;
+        passengerType: string;
+        delta: number;
+      }>(
+        `SELECT "ferryId", "stationId", "userId", "passengerType", delta
+         FROM "PassengerEvent" WHERE "clientId" = $1`,
+        [clientId],
+      );
+      const existing = existingResult.rows[0];
+      if (existing) {
+        const sameRequest =
+          existing.ferryId === ferryId &&
+          existing.stationId === stationId &&
+          existing.userId === Number(user.id) &&
+          existing.passengerType === passengerType &&
+          existing.delta === delta;
+        if (!sameRequest) {
+          return {
+            status: 409,
+            body: { error: "This count request id was already used for a different change" },
+          };
+        }
+
+        await client.query(
+          `UPDATE "Ferry" SET "seatsAvailable" = $2, "updatedAt" = now() WHERE id = $1`,
+          [ferryId, currentSeats],
+        );
+        return {
+          status: 200,
+          body: {
+            counted: false,
+            duplicate: true,
+            ferryId,
+            seatsAvailable: currentSeats,
+            capacity: ferry.capacity,
+            onBoard: currentOnBoard,
+            typeOnBoard: currentTypeOnBoard,
+          },
+        };
+      }
+
+      if (!ferry.inOperation) {
+        return {
+          status: 409,
+          body: { error: "This ferry is out of operation and cannot be counted" },
+        };
+      }
+
+      if (currentTypeOnBoard + delta < 0) {
+        return {
+          status: 409,
+          body: { error: "There are no passengers of this type aboard to remove" },
+        };
+      }
+
       // The rules first, so a refused tap never writes anything.
-      const check = seatsAfterDelta(ferry.seatsAvailable, delta, ferry.capacity);
+      const check = seatsAfterDelta(currentSeats, delta, ferry.capacity);
       if (!check.ok) {
         return { status: check.status, body: { error: check.message } };
       }
 
-      // The same tap twice must count once. The client id is unique, so the
-      // database refuses the second attempt and it is treated as a repeat.
-      try {
-        await client.query(
-          `INSERT INTO "PassengerEvent"
-             ("ferryId", "stationId", "userId", "passengerType", delta, "clientId")
-           VALUES ($1, $2, $3, $4, $5, $6)`,
-          [ferryId, stationId, Number(user.id), passengerType, delta, clientId],
-        );
-      } catch (error) {
-        const code = (error as { code?: string }).code;
-        if (code === "23505") {
-          const onBoard = ferry.capacity - ferry.seatsAvailable;
-          return {
-            status: 200,
-            body: {
-              counted: false,
-              duplicate: true,
-              ferryId,
-              seatsAvailable: ferry.seatsAvailable,
-              capacity: ferry.capacity,
-              onBoard,
-            },
-          };
-        }
-        throw error;
+      const inserted = await client.query(
+        `INSERT INTO "PassengerEvent"
+           ("ferryId", "stationId", "userId", "passengerType", delta, "clientId")
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT ("clientId") DO NOTHING
+         RETURNING id`,
+        [ferryId, stationId, Number(user.id), passengerType, delta, clientId],
+      );
+      if (inserted.rowCount === 0) {
+        return {
+          status: 409,
+          body: { error: "This count request id was already used; retry with the original request" },
+        };
       }
 
       await client.query(
@@ -123,7 +194,7 @@ export async function POST(request: Request) {
         [ferryId, check.seats],
       );
 
-      const onBoard = ferry.capacity - (check.seats ?? ferry.seatsAvailable);
+      const onBoard = currentOnBoard + delta;
       return {
         status: 200,
         body: {
@@ -137,6 +208,7 @@ export async function POST(request: Request) {
           seatsAvailable: check.seats,
           capacity: ferry.capacity,
           onBoard,
+          typeOnBoard: currentTypeOnBoard + delta,
         },
       };
     },

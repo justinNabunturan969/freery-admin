@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createFerrySchema, pickFreeFerryColor, updateFerrySchema } from "@freery/shared";
 import { auth } from "@/lib/auth";
-import { query, queryOne } from "@/lib/db";
+import { query, queryOne, transaction } from "@/lib/db";
 import { fail, firstIssue, ok, readJson } from "@/lib/api";
 import { logActivity } from "@/lib/audit";
 import { canEditFleet } from "@/lib/mode";
@@ -64,11 +64,10 @@ export async function POST(request: Request) {
 
   const { name, capacity, seatsAvailable, inOperation } = parsed.data;
   const nextCapacity = capacity ?? 40;
-  const nextSeats = seatsAvailable ?? nextCapacity;
-
-  if (nextSeats > nextCapacity) {
-    return fail("The free seats cannot be above the capacity", 400);
+  if (seatsAvailable !== undefined) {
+    return fail("A new ferry starts empty; record passengers through the counter", 400);
   }
+  const nextSeats = nextCapacity;
 
   // The starting point is always the first station on the route.
   const startStation = await getFirstStation();
@@ -133,26 +132,33 @@ export async function DELETE(request: Request) {
   const id = Number(new URL(request.url).searchParams.get("id"));
   if (!Number.isInteger(id) || id <= 0) return fail("Which ferry?", 400);
 
-  const ferry = await queryOne<{ id: number; name: string }>(
-    `SELECT id, name FROM "Ferry" WHERE id = $1`,
-    [id],
-  );
-  if (!ferry) return fail("Unknown ferry", 404);
-
-  const used = await queryOne<{ events: number; packets: number }>(
-    `SELECT (SELECT count(*)::int FROM "PassengerEvent" WHERE "ferryId" = $1) AS events,
-            (SELECT count(*)::int FROM "GpsLog" WHERE "ferryId" = $1) AS packets`,
-    [id],
-  );
-
-  if ((used?.events ?? 0) > 0 || (used?.packets ?? 0) > 0) {
-    return fail(
-      "This ferry has already been in service, so it keeps its history. Take it out of service instead.",
-      409,
+  const removal = await transaction(async (client) => {
+    const ferryResult = await client.query<{ id: number; name: string }>(
+      `SELECT id, name FROM "Ferry" WHERE id = $1 FOR UPDATE`,
+      [id],
     );
-  }
+    const ferry = ferryResult.rows[0];
+    if (!ferry) return { status: 404 as const, error: "Unknown ferry" };
 
-  await query(`DELETE FROM "Ferry" WHERE id = $1`, [id]);
+    const usedResult = await client.query<{ events: number; packets: number }>(
+      `SELECT (SELECT count(*)::int FROM "PassengerEvent" WHERE "ferryId" = $1) AS events,
+              (SELECT count(*)::int FROM "GpsLog" WHERE "ferryId" = $1) AS packets`,
+      [id],
+    );
+    const used = usedResult.rows[0];
+    if ((used?.events ?? 0) > 0 || (used?.packets ?? 0) > 0) {
+      return {
+        status: 409 as const,
+        error: "This ferry has already been in service, so it keeps its history. Take it out of service instead.",
+      };
+    }
+
+    await client.query(`DELETE FROM "Ferry" WHERE id = $1`, [id]);
+    return { ferry };
+  });
+
+  if ("error" in removal) return fail(removal.error ?? "The ferry could not be removed", removal.status);
+  const ferry = removal.ferry;
 
   await logActivity({
     userId: Number(user.id),
@@ -169,13 +175,9 @@ export async function DELETE(request: Request) {
 /**
  * Ferry control.
  *
- * The capacity and the in-operation flag can be changed freely. The trip
- * status cannot: the database works it out from the boat's own packets, so
- * there is nothing to set here.
- *
- * A manual seat correction is different: it overrides a number the system
- * worked out on its own, so it always needs a reason, and the reason is
- * written to the audit log with the account that made the change.
+ * Capacity changes keep the passenger total derived from the event log.
+ * Manual count corrections belong in the passenger manifest, where the
+ * station and passenger type are recorded with the correction.
  */
 export async function PATCH(request: Request) {
   const session = await auth();
@@ -194,100 +196,119 @@ export async function PATCH(request: Request) {
     return fail(firstIssue(parsed.error), 400);
   }
 
-  const { id, capacity, inOperation, seatsAvailable, reason } = parsed.data;
+  const { id, capacity, inOperation, seatsAvailable } = parsed.data;
 
-  if (
-    capacity === undefined &&
-    inOperation === undefined &&
-    seatsAvailable === undefined
-  ) {
+  if (seatsAvailable !== undefined) {
+    return fail("Correct passenger totals from the passenger manifest", 400);
+  }
+
+  if (capacity === undefined && inOperation === undefined) {
     return fail("Nothing to change", 400);
   }
 
-  if (seatsAvailable !== undefined && (!reason || reason.trim().length < 3)) {
-    return fail("A reason is required for a manual seat correction", 400);
-  }
+  const result = await transaction(async (client) => {
+    const ferryResult = await client.query<{
+      id: number;
+      name: string;
+      capacity: number;
+      seatsAvailable: number;
+      lat: number | null;
+      lon: number | null;
+      inOperation: boolean;
+      color: string | null;
+    }>(
+      `SELECT id, name, capacity, "seatsAvailable", lat, lon, "inOperation", color
+       FROM "Ferry" WHERE id = $1 FOR UPDATE`,
+      [id],
+    );
+    const ferry = ferryResult.rows[0];
+    if (!ferry) return { status: 404 as const, error: "Unknown ferry" };
 
-  const ferry = await queryOne<{
-    id: number;
-    name: string;
-    capacity: number;
-    seatsAvailable: number;
-    lat: number | null;
-    lon: number | null;
-    inOperation: boolean;
-    color: string | null;
-  }>(
-    `SELECT id, name, capacity, "seatsAvailable", lat, lon, "inOperation", color
-     FROM "Ferry" WHERE id = $1`,
-    [id],
-  );
-  if (!ferry) return fail("Unknown ferry", 404);
+    const nextCapacity = capacity ?? ferry.capacity;
+    const passengerResult = await client.query<{ onBoard: number }>(
+      `SELECT COALESCE(sum(delta), 0)::int AS "onBoard"
+       FROM "PassengerEvent" WHERE "ferryId" = $1`,
+      [id],
+    );
+    const onBoard = passengerResult.rows[0]?.onBoard ?? 0;
+    if (onBoard < 0 || onBoard > nextCapacity) {
+      return {
+        status: 409 as const,
+        error: "The recorded passenger total is outside the ferry capacity. Correct the passenger manifest first.",
+      };
+    }
+    const nextSeats = nextCapacity - onBoard;
 
-  const nextCapacity = capacity ?? ferry.capacity;
-  if (seatsAvailable !== undefined && seatsAvailable > nextCapacity) {
-    return fail("The seat count cannot be above the capacity", 400);
-  }
+    // A boat without a position starts at the first station when returned to
+    // service. The row lock keeps this update ordered with passenger taps.
+    const staysInService = inOperation ?? ferry.inOperation;
+    const needsStartPosition = ferry.lat === null && ferry.lon === null && staysInService;
+    const startStation = needsStartPosition ? await getFirstStation() : null;
 
-  // A boat that is in the fleet but has no position of its own is parked at
-  // the first station, which is where a new boat starts from. This is the one
-  // rule that keeps every boat in the fleet on the route line.
-  const staysInService = inOperation ?? ferry.inOperation;
-  const needsStartPosition = ferry.lat === null && ferry.lon === null && staysInService;
-  const startStation = needsStartPosition ? await getFirstStation() : null;
+    // Give a boat without a colour the first colour nobody else is using.
+    const color = ferry.color
+      ? null
+      : pickFreeFerryColor(await getUsedFerryColors());
 
-  // A boat with no identity colour is given the first colour nobody else is
-  // using, the same colour a new boat would be given.
-  const needsColor = !ferry.color;
-  const color = needsColor
-    ? pickFreeFerryColor(await getUsedFerryColors())
-    : null;
+    const updatedResult = await client.query<FerryHealthRow>(
+      `UPDATE "Ferry"
+       SET capacity = $2,
+           "inOperation" = COALESCE($3, "inOperation"),
+           "seatsAvailable" = $4,
+           lat = COALESCE($5, lat),
+           lon = COALESCE($6, lon),
+           speed = COALESCE($7, speed),
+           color = COALESCE($8, color),
+           "updatedAt" = now()
+       WHERE id = $1
+       RETURNING id, name, status, lat, lon, speed, "seatsAvailable", capacity,
+                 "inOperation", "receivedAt", "lastSeq", color`,
+      [
+        id,
+        nextCapacity,
+        inOperation ?? null,
+        nextSeats,
+        startStation?.lat ?? null,
+        startStation?.lon ?? null,
+        startStation ? 0 : null,
+        color,
+      ],
+    );
 
-  const updated = await queryOne<FerryHealthRow>(
-    `UPDATE "Ferry"
-     SET capacity = COALESCE($2, capacity),
-         "inOperation" = COALESCE($3, "inOperation"),
-         "seatsAvailable" = COALESCE($4, "seatsAvailable"),
-         lat = COALESCE($5, lat),
-         lon = COALESCE($6, lon),
-         speed = COALESCE($7, speed),
-         color = COALESCE($8, color),
-         "updatedAt" = now()
-     WHERE id = $1
-     RETURNING id, name, status, lat, lon, speed, "seatsAvailable", capacity,
-               "inOperation", "receivedAt", "lastSeq", color`,
-    [
-      id,
-      capacity ?? null,
-      inOperation ?? null,
-      seatsAvailable ?? null,
-      startStation?.lat ?? null,
-      startStation?.lon ?? null,
-      startStation ? 0 : null,
+    return {
+      status: 200 as const,
+      ferry: updatedResult.rows[0],
+      ferryName: ferry.name,
+      oldSeats: ferry.seatsAvailable,
+      nextSeats,
+      startStationName: startStation?.name ?? null,
       color,
-    ],
-  );
+    };
+  });
+
+  if ("error" in result) {
+    return fail(result.error ?? "The ferry could not be updated", result.status);
+  }
 
   const changes: string[] = [];
   if (capacity !== undefined) changes.push(`capacity to ${capacity}`);
   if (inOperation !== undefined) {
     changes.push(inOperation ? "back in service" : "out of service");
   }
-  if (seatsAvailable !== undefined) {
-    changes.push(`seats available from ${ferry.seatsAvailable} to ${seatsAvailable}`);
+  if (result.nextSeats !== result.oldSeats) {
+    changes.push(`seats available adjusted from ${result.oldSeats} to ${result.nextSeats} using the passenger event total`);
   }
-  if (startStation) changes.push(`starting at ${startStation.name}`);
-  if (color) changes.push(`colour ${color}`);
+  if (result.startStationName) changes.push(`starting at ${result.startStationName}`);
+  if (result.color) changes.push(`colour ${result.color}`);
 
   await logActivity({
     userId: Number(user.id),
     userName: user.name ?? null,
-    action: seatsAvailable !== undefined ? "SEAT_CORRECTION" : "FERRY_UPDATED",
+    action: "FERRY_UPDATED",
     entityType: "Ferry",
     entityId: id,
-    reason: reason ?? null,
-    details: { changes, ferry: ferry.name },
+    details: { changes, ferry: result.ferryName },
   });
 
-  return ok({ ferry: updated });
+  return ok({ ferry: result.ferry });
 }

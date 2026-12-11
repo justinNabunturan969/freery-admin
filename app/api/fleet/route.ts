@@ -25,10 +25,16 @@ export async function GET() {
   }
 
   const ferries = await query<PreviewFerry>(
-    `SELECT id, name, status, lat, lon, speed,
-            "seatsAvailable", capacity, "inOperation", "receivedAt", color
-     FROM "Ferry"
-     ORDER BY id`,
+    `SELECT f.id, f.name, f.status, f.lat, f.lon, f.speed,
+            LEAST(f.capacity, GREATEST(0, f.capacity - COALESCE(pc."onBoard", 0)))::int AS "seatsAvailable",
+            f.capacity, f."inOperation", f."receivedAt", f.color
+     FROM "Ferry" f
+     LEFT JOIN (
+       SELECT "ferryId", sum(delta)::int AS "onBoard"
+       FROM "PassengerEvent"
+       GROUP BY "ferryId"
+     ) pc ON pc."ferryId" = f.id
+     ORDER BY f.id`,
   );
 
   const stations = await query<PreviewStation>(

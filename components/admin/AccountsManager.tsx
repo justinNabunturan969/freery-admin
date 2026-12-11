@@ -29,8 +29,8 @@ export interface StationOption {
 /**
  * The accounts screen.
  *
- * The master administrator creates, edits, disables and removes the station
- * administrator accounts. Every change is written to the audit log.
+ * The master administrator manages every account. A station administrator
+ * manages accounts assigned to the same station. Every change is audited.
  */
 export function AccountsManager({
   users,
@@ -55,6 +55,7 @@ export function AccountsManager({
   const [editingId, setEditingId] = useState<number | null>(null);
 
   const isManager = viewerRole === "ADMIN";
+  const canManageAccounts = isManager || viewerRole === "STAFF";
   const visibleUsers = isManager
     ? users
     : users.filter(
@@ -65,7 +66,7 @@ export function AccountsManager({
   const [name, setName] = useState("");
   const [role, setRole] = useState("STAFF");
   const [stationId, setStationId] = useState(
-    String(stations[0]?.id ?? viewerStationId ?? ""),
+    String(viewerStationId ?? stations[0]?.id ?? ""),
   );
   const [password, setPassword] = useState("");
 
@@ -242,7 +243,7 @@ export function AccountsManager({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        {isManager ? (
+        {canManageAccounts ? (
           <Button
             variant="primary"
             onClick={() => {
@@ -267,7 +268,7 @@ export function AccountsManager({
         ) : null}
       </div>
 
-      {isManager && showCreate ? (
+      {canManageAccounts && showCreate ? (
         <div className="rounded-2xl border border-line bg-page p-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Username" htmlFor="account-username">
@@ -293,6 +294,7 @@ export function AccountsManager({
                 id="account-role"
                 value={role}
                 onChange={(event) => setRole(event.target.value)}
+                        disabled={!isManager}
               >
                 <option value="STAFF">Station administrator</option>
                 <option value="ADMIN">Master administrator</option>
@@ -307,14 +309,16 @@ export function AccountsManager({
                 id="account-station"
                 value={stationId}
                 onChange={(event) => setStationId(event.target.value)}
-                disabled={role !== "STAFF"}
+                disabled={!isManager || role !== "STAFF"}
               >
-                <option value="">No station</option>
-                {stations.map((station) => (
+                {isManager ? <option value="">No station</option> : null}
+                {stations
+                  .filter((station) => isManager || station.id === viewerStationId)
+                  .map((station) => (
                   <option key={station.id} value={station.id}>
                     {station.name}
                   </option>
-                ))}
+                  ))}
               </Select>
             </Field>
             <Field
@@ -426,14 +430,16 @@ export function AccountsManager({
                         id={`edit-station-${user.id}`}
                         value={editStationId}
                         onChange={(e) => setEditStationId(e.target.value)}
-                        disabled={editRole !== "STAFF"}
+                        disabled={!isManager || editRole !== "STAFF"}
                       >
-                        <option value="">No station</option>
-                        {stations.map((station) => (
+                        {isManager ? <option value="">No station</option> : null}
+                        {stations
+                          .filter((station) => isManager || station.id === viewerStationId)
+                          .map((station) => (
                           <option key={station.id} value={station.id}>
                             {station.name}
                           </option>
-                        ))}
+                          ))}
                       </Select>
                     </Field>
                     <Field label="New password" htmlFor={`edit-pass-${user.id}`} hint="Leave blank to keep the current password.">
@@ -460,7 +466,7 @@ export function AccountsManager({
                   <Button
                     onClick={() => beginEdit(user)}
                     className="px-3 text-xs"
-                    disabled={!isManager}
+                    disabled={!canManageAccounts}
                   >
                     Edit
                   </Button>
@@ -477,7 +483,7 @@ export function AccountsManager({
                   <Button
                     variant={user.isActive ? "secondary" : "primary"}
                     onClick={() => toggleActive(user)}
-                    disabled={isOwn || !isManager}
+                    disabled={isOwn || !canManageAccounts}
                     className="px-3 text-xs"
                   >
                     {user.isActive ? "Disable" : "Enable"}

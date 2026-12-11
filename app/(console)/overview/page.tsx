@@ -63,6 +63,14 @@ export default async function OverviewPage({
 
   const canEdit = canEditFleet(session?.user?.role);
 
+  const eventTotals = new Map<number, number>();
+  for (const count of counts) {
+    eventTotals.set(
+      count.ferryId,
+      (eventTotals.get(count.ferryId) ?? 0) + count.onBoard,
+    );
+  }
+
   // The colour the next boat will be given: the first one nobody in the
   // fleet is using. The add form says so before the boat is added.
   const nextColor = pickFreeFerryColor(ferries.map((ferry) => ferry.color));
@@ -100,7 +108,10 @@ export default async function OverviewPage({
         id: ferry.id,
         name: ferry.name,
         capacity: ferry.capacity,
-        seatsAvailable: ferry.seatsAvailable,
+        seatsAvailable: Math.min(
+          ferry.capacity,
+          Math.max(0, ferry.capacity - onBoard),
+        ),
         onBoard,
         counts: ferryCounts,
       };
@@ -116,7 +127,11 @@ export default async function OverviewPage({
         name: ferry.name,
         status: ferry.status,
         capacity: ferry.capacity,
-        seatsAvailable: ferry.seatsAvailable,
+        seatsAvailable: Math.min(
+          ferry.capacity,
+          Math.max(0, ferry.capacity - (eventTotals.get(ferry.id) ?? 0)),
+        ),
+        onBoard: eventTotals.get(ferry.id) ?? 0,
         inOperation: ferry.inOperation,
         receivedAt: ferry.receivedAt,
         lastSeq: ferry.lastSeq,

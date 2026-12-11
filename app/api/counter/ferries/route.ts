@@ -74,7 +74,10 @@ export async function GET() {
       id: ferry.id,
       name: ferry.name,
       capacity: ferry.capacity,
-      seatsAvailable: ferry.seatsAvailable,
+      seatsAvailable: Math.min(
+        ferry.capacity,
+        Math.max(0, ferry.capacity - onBoard),
+      ),
       onBoard,
       counts: ferryCounts,
     };

@@ -20,10 +20,19 @@ export async function GET() {
    * does know, so an ended session stops working here as well.
    */
   const session = await auth();
-  if (!session?.user) return fail("Not signed in", 401);
+  const user = session?.user;
+  if (!user) return fail("Not signed in", 401);
 
   const users = await getUsers();
-  return ok({ users });
+  const visibleUsers = user.role === "ADMIN"
+    ? users
+    : users.filter(
+        (account) =>
+          user.stationId !== null &&
+          account.role === "STAFF" &&
+          account.stationId === user.stationId,
+      );
+  return ok({ users: visibleUsers });
 }
 
 /**
@@ -75,9 +84,11 @@ export async function POST(request: Request) {
   const created = await queryOne<{ id: number }>(
     `INSERT INTO "User" (username, name, "passwordHash", role, "stationId", "isActive")
      VALUES ($1, $2, $3, $4, $5, TRUE)
+     ON CONFLICT (username) DO NOTHING
      RETURNING id`,
     [cleanUsername, name, passwordHash, role, stationId ?? null],
   );
+  if (!created) return fail("That username is already taken", 409);
 
   await logActivity({
     userId: Number(user.id),
@@ -136,6 +147,9 @@ export async function PATCH(request: Request) {
   if (!target) return fail("Unknown account", 404);
 
   const isManager = canManageAllAccounts(user.role);
+  const nextRole = role ?? target.role;
+  const nextStationId =
+    stationId !== undefined ? stationId : role === "ADMIN" ? null : target.stationId;
 
   if (!isManager) {
     // A station account may only manage the other accounts of its own
@@ -164,8 +178,16 @@ export async function PATCH(request: Request) {
     }
   }
 
-  if (role === "STAFF" && stationId === null) {
+  if (nextRole === "STAFF" && nextStationId === null) {
     return fail("A station account must be assigned to a station", 400);
+  }
+
+  if (nextStationId !== null && (stationId !== undefined || role !== undefined)) {
+    const station = await queryOne<{ id: number }>(
+      `SELECT id FROM "Station" WHERE id = $1`,
+      [nextStationId],
+    );
+    if (!station) return fail("Unknown station", 400);
   }
 
   let cleanUsername: string | null = null;
@@ -180,8 +202,11 @@ export async function PATCH(request: Request) {
 
   const passwordHash = password ? await bcrypt.hash(password, 12) : null;
 
-  await query(
-    `UPDATE "User"
+  const updateStation =
+    stationId !== undefined || (role === "ADMIN" && target.stationId !== null);
+  try {
+    await query(
+      `UPDATE "User"
      SET username = COALESCE($2, username),
          name = COALESCE($3, name),
          "isActive" = COALESCE($4, "isActive"),
@@ -198,11 +223,17 @@ export async function PATCH(request: Request) {
       name ?? null,
       isActive ?? null,
       role ?? null,
-      stationId !== undefined,
-      stationId ?? null,
+      updateStation,
+      nextStationId,
       passwordHash,
     ],
-  );
+    );
+  } catch (error) {
+    if ((error as { code?: string }).code === "23505") {
+      return fail("That username is already taken", 409);
+    }
+    throw error;
+  }
 
   const changes: string[] = [];
   if (username !== undefined) changes.push(`username to ${cleanUsername}`);
@@ -210,6 +241,7 @@ export async function PATCH(request: Request) {
   if (isActive !== undefined) changes.push(isActive ? "enabled" : "disabled");
   if (role !== undefined) changes.push(`role to ${role}`);
   if (stationId !== undefined) changes.push(`station to ${stationId}`);
+  else if (role === "ADMIN" && target.stationId !== null) changes.push("station removed");
   if (password !== undefined) changes.push("password reset");
 
   await logActivity({

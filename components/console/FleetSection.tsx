@@ -9,7 +9,6 @@ import { scrollIntoViewNear } from "@/lib/scroll";
 import { ferryColor } from "@/lib/preview";
 import { Card, CardHeader } from "@/components/ui/primitives";
 import { SegmentedTabs } from "@/components/ui/SegmentedTabs";
-import { Stepper } from "@/components/ui/Stepper";
 import { Toggle } from "@/components/ui/Toggle";
 import { PlusIcon, ShipIcon } from "@/components/ui/icons";
 import { RelativeTime } from "@/components/ui/RelativeTime";
@@ -21,6 +20,7 @@ export interface FleetOption {
   status: string;
   capacity: number;
   seatsAvailable: number;
+  onBoard: number;
   /** Whether the ferry shows on the passenger site. */
   inOperation: boolean;
   receivedAt: string | null;
@@ -82,13 +82,9 @@ export function FleetSection({
 
   // The form keeps its own copy so a half typed value is never written.
   const [capacity, setCapacity] = useState(String(selected?.capacity ?? 40));
-  const [aboard, setAboard] = useState(
-    String((selected?.capacity ?? 40) - (selected?.seatsAvailable ?? 0)),
-  );
   const [inOperation, setInOperation] = useState(
     selected ? selected.inOperation : false,
   );
-  const [reason, setReason] = useState("");
   const [message, setMessage] = useState<{ tone: "good" | "bad"; text: string } | null>(
     null,
   );
@@ -101,16 +97,14 @@ export function FleetSection({
   const [newInOperation, setNewInOperation] = useState(true);
 
   const appliedCapacity = selected ? selected.capacity : 0;
-  const appliedAboard = selected ? selected.capacity - selected.seatsAvailable : 0;
+  const appliedAboard = selected?.onBoard ?? 0;
   const appliedInOperation = selected ? selected.inOperation : false;
 
   function pick(ferry: FleetOption) {
     setSelectedId(ferry.id);
     setEditingId(ferry.id);
     setCapacity(String(ferry.capacity));
-    setAboard(String(ferry.capacity - ferry.seatsAvailable));
     setInOperation(ferry.inOperation);
-    setReason("");
     setMessage(null);
     // Bring the update panel into view and put the cursor in it, so the
     // administrator can carry straight on with the edit.
@@ -123,9 +117,7 @@ export function FleetSection({
     if (!ferry) return;
     setSelectedId(id);
     setCapacity(String(ferry.capacity));
-    setAboard(String(ferry.capacity - ferry.seatsAvailable));
     setInOperation(ferry.inOperation);
-    setReason("");
     setMessage(null);
   }
 
@@ -168,33 +160,14 @@ export function FleetSection({
       return;
     }
 
-    const nextAboard = Number(aboard);
-    if (!Number.isInteger(nextAboard) || nextAboard < 0) {
-      setMessage({ tone: "bad", text: "The passenger count has to be a whole number of zero or more." });
-      return;
-    }
-    if (nextAboard > nextCapacity) {
-      setMessage({ tone: "bad", text: "There cannot be more passengers than seats." });
+    if (nextCapacity !== appliedCapacity && nextCapacity < appliedAboard) {
+      setMessage({ tone: "bad", text: "Capacity cannot be lower than the passengers currently aboard." });
       return;
     }
 
     const payload: Record<string, unknown> = { id: selected.id };
     if (nextCapacity !== appliedCapacity) payload.capacity = nextCapacity;
     if (inOperation !== appliedInOperation) payload.inOperation = inOperation;
-
-    const seatsAvailable = nextCapacity - nextAboard;
-    const appliedSeats = appliedCapacity - appliedAboard;
-    if (seatsAvailable !== appliedSeats) {
-      if (reason.trim().length < 3) {
-        setMessage({
-          tone: "bad",
-          text: "A reason is required for a manual passenger count correction.",
-        });
-        return;
-      }
-      payload.seatsAvailable = seatsAvailable;
-      payload.reason = reason.trim();
-    }
 
     if (Object.keys(payload).length === 1) {
       setMessage({ tone: "bad", text: "Nothing was changed." });
@@ -207,7 +180,6 @@ export function FleetSection({
       text: result.ok ? "Saved." : result.message,
     });
     if (result.ok) {
-      setReason("");
       announceFleetChange();
       startTransition(() => router.refresh());
     }
@@ -216,9 +188,7 @@ export function FleetSection({
   function reset() {
     if (!selected) return;
     setCapacity(String(appliedCapacity));
-    setAboard(String(appliedAboard));
     setInOperation(appliedInOperation);
-    setReason("");
     setMessage(null);
   }
 
@@ -311,7 +281,7 @@ export function FleetSection({
   const estimatedSeats = Math.max(
     0,
     (Number.isInteger(Number(capacity)) ? Number(capacity) : appliedCapacity) -
-      (Number.isInteger(Number(aboard)) ? Number(aboard) : appliedAboard),
+      appliedAboard,
   );
 
   return (
@@ -380,7 +350,7 @@ export function FleetSection({
             </thead>
             <tbody>
               {ferries.map((ferry) => {
-                const ferryAboard = ferry.capacity - ferry.seatsAvailable;
+                const ferryAboard = ferry.onBoard;
                 const isEditing = editingId === ferry.id;
                 const shownOperation =
                   pendingOperation?.id === ferry.id
@@ -473,7 +443,7 @@ export function FleetSection({
 
         <ul className="divide-y divide-line md:hidden">
           {ferries.map((ferry) => {
-            const ferryAboard = ferry.capacity - ferry.seatsAvailable;
+            const ferryAboard = ferry.onBoard;
             const isEditing = editingId === ferry.id;
             const shownOperation =
               pendingOperation?.id === ferry.id
@@ -745,22 +715,16 @@ export function FleetSection({
                 </p>
               </div>
 
-              <div>
+              <div className="rounded-xl border border-line bg-page px-3 py-2.5">
                 <p className="text-xs font-semibold uppercase tracking-[0.08em] text-ink-muted">
                   Passengers aboard
                 </p>
-                <p className="mt-1 text-xs leading-relaxed text-ink-faint">
-                  Based on ferry worker observations
+                <p className="mt-1 text-2xl font-semibold text-ink-strong">
+                  {appliedAboard}
                 </p>
-                <div className="mt-2">
-                  <Stepper
-                    value={Number.isInteger(Number(aboard)) ? Number(aboard) : appliedAboard}
-                    onChange={(next) => setAboard(String(next))}
-                    min={0}
-                    max={Number(capacity) || 500}
-                    label="passenger"
-                  />
-                </div>
+                <p className="mt-1 text-xs leading-relaxed text-ink-faint">
+                  To correct a count, edit its station and passenger type in the passenger manifest.
+                </p>
               </div>
 
               <div className="rounded-xl border border-brand-100 bg-brand-50 px-4 py-3">
@@ -770,7 +734,7 @@ export function FleetSection({
                       Estimated seats available
                     </p>
                     <p className="mt-0.5 text-xs text-ink-muted">
-                      {capacity || 0} capacity → {aboard || 0} passengers
+                      {capacity || 0} capacity → {appliedAboard} passengers
                     </p>
                   </div>
                   <p className="text-3xl font-semibold tracking-tight text-brand-600">
@@ -795,26 +759,6 @@ export function FleetSection({
                   disabled={!canEdit}
                 />
               </div>
-
-              {Number(aboard) !== appliedAboard ? (
-                <div>
-                  <p className="mb-1.5 text-xs font-semibold uppercase tracking-[0.08em] text-ink-muted">
-                    Reason for the correction
-                  </p>
-                  <input
-                    type="text"
-                    maxLength={300}
-                    value={reason}
-                    onChange={(event) => setReason(event.target.value)}
-                    placeholder="For example: counted the passengers again at the gate"
-                    className="min-h-[44px] w-full rounded-xl border border-line bg-white px-3 text-sm text-ink placeholder:text-ink-faint"
-                  />
-                  <p className="mt-1 text-xs text-ink-faint">
-                    A manual count always needs a reason. It is kept in the
-                    activity log.
-                  </p>
-                </div>
-              ) : null}
 
               {message ? (
                 <p

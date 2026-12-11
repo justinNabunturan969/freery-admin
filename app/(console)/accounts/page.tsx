@@ -24,7 +24,16 @@ export default async function AccountsPage() {
   // The card list follows the same rule as the table of the manager.
   const stationId = session?.user?.stationId ?? null;
 
-  const accountRows = users.map((user) => ({
+  const visibleUsers = session?.user?.role === "ADMIN"
+    ? users
+    : users.filter(
+        (user) =>
+          stationId !== null &&
+          user.role === "STAFF" &&
+          user.stationId === stationId,
+      );
+
+  const accountRows = visibleUsers.map((user) => ({
     id: user.id,
     username: user.username,
     name: user.name,

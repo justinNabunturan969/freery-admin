@@ -62,8 +62,9 @@ export const updateFerrySchema = z.object({
   id: z.number().int().positive(),
   capacity: z.number().int().min(1).max(500).optional(),
   inOperation: z.boolean().optional(),
-  /** Manual seat correction. A reason is required whenever it is used. */
+  /** Legacy field; the route rejects direct seat corrections. */
   seatsAvailable: z.number().int().min(0).max(500).optional(),
+  /** Legacy field; passenger corrections use passengerCorrectionSchema. */
   reason: z.string().trim().min(3).max(300).optional(),
 });
 
@@ -91,7 +92,7 @@ export const createFerrySchema = z.object({
   name: z.string().trim().min(1).max(80),
   /** Defaults to 40, the capacity assumed by the study. */
   capacity: z.number().int().min(1).max(500).optional(),
-  /** Free seats when the ferry is added. Defaults to the capacity. */
+  /** Kept for compatibility; the create route rejects manual occupancy. */
   seatsAvailable: z.number().int().min(0).max(500).optional(),
   /** Whether the ferry shows on the passenger site straight away. */
   inOperation: z.boolean().optional(),

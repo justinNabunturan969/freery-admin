@@ -181,12 +181,20 @@ export interface PassengerEventRow {
 const FERRY_SELECT = `
   SELECT
     f.id, f.name, f.status, f.lat, f.lon, f.speed,
-    f."seatsAvailable", f.capacity, f."inOperation", f."receivedAt", f."lastSeq",
+    LEAST(
+      f.capacity,
+      GREATEST(0, f.capacity - COALESCE(passengers."onBoard", 0))
+    )::int AS "seatsAvailable",
+    f.capacity, f."inOperation", f."receivedAt", f."lastSeq",
     f.color,
     COALESCE(g."packetCount", 0)::int AS "packetCount",
     g."firstSeq", g."maxSeq",
     g."lastRssi", g."lastSnr", g."avgRssi"
   FROM "Ferry" f
+  LEFT JOIN LATERAL (
+    SELECT COALESCE(sum(delta), 0)::int AS "onBoard"
+    FROM "PassengerEvent" WHERE "ferryId" = f.id
+  ) passengers ON TRUE
   LEFT JOIN LATERAL (
     SELECT
       count(*)::int AS "packetCount",
@@ -866,8 +874,16 @@ export async function getOverviewStats(): Promise<OverviewStats> {
        (SELECT COALESCE(sum(delta), 0)::int FROM "PassengerEvent") AS "passengersOnBoard",
        (SELECT count(*)::int FROM "Station" WHERE "isOpen") AS "stationsOpen",
        (SELECT count(*)::int FROM "Station") AS "stationsTotal",
-       (SELECT COALESCE(sum("seatsAvailable"), 0)::int FROM "Ferry"
-        WHERE "inOperation") AS "availableSeats",
+       (SELECT COALESCE(sum(
+          LEAST(f.capacity, GREATEST(0, f.capacity - COALESCE(pc.onBoard, 0)))
+        ), 0)::int
+        FROM "Ferry" f
+        LEFT JOIN (
+          SELECT "ferryId", sum(delta)::int AS "onBoard"
+          FROM "PassengerEvent"
+          GROUP BY "ferryId"
+        ) pc ON pc."ferryId" = f.id
+        WHERE f."inOperation") AS "availableSeats",
        (SELECT COALESCE(sum(capacity), 0)::int FROM "Ferry"
         WHERE "inOperation") AS "operatingSeats",
        (SELECT count(*)::int FROM "Ferry"

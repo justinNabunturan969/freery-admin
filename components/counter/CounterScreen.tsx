@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   PASSENGER_TYPES,
@@ -44,6 +44,15 @@ export interface RecentChange {
   createdAt: string;
 }
 
+type RetryCount = {
+  ferryId: number;
+  passengerType: PassengerType;
+  delta: 1 | -1;
+  clientId: string;
+  stationId?: number;
+  undo: boolean;
+};
+
 /**
  * The passenger counter.
  *
@@ -69,17 +78,57 @@ export function CounterScreen({
   recent: RecentChange[];
 }) {
   const router = useRouter();
+  const retryStorageKey = `freery:counter-retry:${station?.id ?? "unassigned"}`;
   const [ferries, setFerries] = useState(initialFerries);
   const [recent, setRecent] = useState(initialRecent);
   const [ferryId, setFerryId] = useState(initialFerries[0]?.id ?? 0);
   const [passengerType, setPassengerType] = useState<PassengerType>("STUDENT");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState<RetryCount | null>(null);
+  const [retryReady, setRetryReady] = useState(false);
   const [lastAction, setLastAction] = useState<{
     ferryId: number;
     passengerType: PassengerType;
     delta: 1 | -1;
   } | null>(null);
+
+  useEffect(() => {
+    setFerries(initialFerries);
+  }, [initialFerries]);
+
+  useEffect(() => {
+    try {
+      const stored = window.sessionStorage.getItem(retryStorageKey);
+      if (!stored) return;
+      const action = JSON.parse(stored) as RetryCount;
+      if (!action.clientId || !action.ferryId || !action.passengerType) return;
+      setRetryCount(action);
+      setError("A previous count could not be confirmed. Retry the same request safely.");
+    } catch {
+      // Ignore malformed or unavailable session storage.
+    } finally {
+      setRetryReady(true);
+    }
+  }, [retryStorageKey]);
+
+  function rememberRetry(action: RetryCount) {
+    setRetryCount(action);
+    try {
+      window.sessionStorage.setItem(retryStorageKey, JSON.stringify(action));
+    } catch {
+      // The in-memory retry still works when session storage is unavailable.
+    }
+  }
+
+  function clearRetry() {
+    setRetryCount(null);
+    try {
+      window.sessionStorage.removeItem(retryStorageKey);
+    } catch {
+      // The saved request is already resolved; storage cleanup is best effort.
+    }
+  }
 
   const selected = useMemo(
     () => ferries.find((ferry) => ferry.id === ferryId) ?? ferries[0],
@@ -89,8 +138,11 @@ export function CounterScreen({
   const typeCount = useMemo(() => {
     if (!selected) return 0;
     return (
-      selected.counts.find((count) => count.passengerType === passengerType)
-        ?.onBoard ?? 0
+      Math.max(
+        0,
+        selected.counts.find((count) => count.passengerType === passengerType)
+          ?.onBoard ?? 0,
+      )
     );
   }, [selected, passengerType]);
 
@@ -117,7 +169,10 @@ export function CounterScreen({
         ...ferry,
         counts,
         onBoard,
-        seatsAvailable: Math.max(0, ferry.capacity - onBoard),
+        seatsAvailable: Math.min(
+          ferry.capacity,
+          Math.max(0, ferry.capacity - onBoard),
+        ),
       };
     });
   }
@@ -127,13 +182,23 @@ export function CounterScreen({
     targetType: PassengerType,
     delta: 1 | -1,
     undo = false,
+    retry?: RetryCount,
   ) {
-    if (pending) return;
+    if (pending || !retryReady) return;
     setPending(true);
     setError(null);
 
     const snapshot = ferries;
     const snapshotRecent = recent;
+    const action: RetryCount = retry ?? {
+      ferryId: targetFerryId,
+      passengerType: targetType,
+      delta,
+      clientId: `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`,
+      stationId: station?.id,
+      undo,
+    };
+    setRetryCount(null);
     const optimistic = applyDelta(ferries, targetFerryId, targetType, delta);
     setFerries(optimistic);
 
@@ -142,59 +207,80 @@ export function CounterScreen({
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          ferryId: targetFerryId,
-          passengerType: targetType,
-          delta,
-          clientId: `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`,
-          stationId: station?.id,
+          ferryId: action.ferryId,
+          passengerType: action.passengerType,
+          delta: action.delta,
+          clientId: action.clientId,
+          stationId: action.stationId,
         }),
       });
       const data = (await response.json().catch(() => ({}))) as {
         error?: string;
         seatsAvailable?: number;
         onBoard?: number;
+        typeOnBoard?: number;
         duplicate?: boolean;
       };
 
       if (!response.ok) {
         setFerries(snapshot);
         setError(data.error ?? "Not saved, try again");
+        if (response.status >= 500) rememberRetry(action);
+        else clearRetry();
         setPending(false);
         return;
       }
 
       // The server is the authority on the numbers.
       const reconciled = snapshot.map((ferry) =>
-        ferry.id === targetFerryId && data.seatsAvailable !== undefined
-          ? {
-              ...ferry,
-              seatsAvailable: data.seatsAvailable,
-              onBoard:
-                data.onBoard ?? ferry.capacity - (data.seatsAvailable ?? ferry.seatsAvailable),
-            }
-          : ferry,
+        ferry.id !== action.ferryId
+          ? ferry
+          : (() => {
+              const counts = [...ferry.counts];
+              const index = counts.findIndex(
+                (count) => count.passengerType === action.passengerType,
+              );
+              const typeOnBoard =
+                data.typeOnBoard ??
+                Math.max(0, (index >= 0 ? counts[index]?.onBoard ?? 0 : 0) + action.delta);
+              if (index >= 0) {
+                counts[index] = { passengerType: action.passengerType, onBoard: typeOnBoard };
+              } else {
+                counts.push({ passengerType: action.passengerType, onBoard: typeOnBoard });
+              }
+              return {
+                ...ferry,
+                counts,
+                seatsAvailable: data.seatsAvailable ?? ferry.seatsAvailable,
+                onBoard: data.onBoard ?? ferry.onBoard,
+              };
+            })(),
       );
       setFerries(reconciled);
+      clearRetry();
 
       const entry: RecentChange = {
         id: Date.now(),
         ferryId: targetFerryId,
         ferryName:
           snapshot.find((ferry) => ferry.id === targetFerryId)?.name ?? "Ferry",
-        passengerType: targetType,
-        delta,
+        passengerType: action.passengerType,
+        delta: action.delta,
         createdAt: new Date().toISOString(),
       };
       setRecent([entry, ...snapshotRecent].slice(0, 10));
 
       setLastAction(
-        undo ? null : { ferryId: targetFerryId, passengerType: targetType, delta },
+        action.undo
+          ? null
+          : { ferryId: action.ferryId, passengerType: action.passengerType, delta: action.delta },
       );
       setPending(false);
       router.refresh();
     } catch {
       setFerries(snapshot);
       setError("Not saved, try again");
+      rememberRetry(action);
       setPending(false);
     }
   }
@@ -335,7 +421,7 @@ export function CounterScreen({
             <button
               type="button"
               onClick={() => send(selected.id, passengerType, -1)}
-              disabled={pending}
+              disabled={!retryReady || pending || retryCount !== null || typeCount <= 0}
               aria-label={`Remove one ${PASSENGER_TYPE_LABELS[passengerType].toLowerCase()}`}
               className="min-h-[76px] rounded-2xl border-2 border-line bg-white text-3xl font-semibold text-ink-strong transition-colors hover:border-brand-300 hover:bg-brand-50 disabled:opacity-50 xl:min-h-[96px]"
             >
@@ -344,7 +430,7 @@ export function CounterScreen({
             <button
               type="button"
               onClick={() => send(selected.id, passengerType, 1)}
-              disabled={pending}
+              disabled={!retryReady || pending || retryCount !== null}
               aria-label={`Add one ${PASSENGER_TYPE_LABELS[passengerType].toLowerCase()}`}
               className="min-h-[76px] rounded-2xl bg-brand-500 text-3xl font-semibold text-white transition-colors hover:bg-brand-600 disabled:opacity-50 xl:min-h-[96px]"
             >
@@ -358,11 +444,29 @@ export function CounterScreen({
               className="mt-4 rounded-xl border border-[#f3d3d1] bg-[#fdeceb] px-4 py-3 text-center"
             >
               <p className="text-sm font-semibold text-[#8f2c24]">
-                Not saved, try again
+                {retryCount ? "Could not confirm the count" : "Not saved"}
               </p>
               <p className="mt-0.5 text-xs leading-relaxed text-[#8f2c24]">
                 {error}
               </p>
+              {retryCount ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    send(
+                      retryCount.ferryId,
+                      retryCount.passengerType,
+                      retryCount.delta,
+                      retryCount.undo,
+                      retryCount,
+                    )
+                  }
+                  disabled={pending}
+                  className="mt-2 min-h-[40px] rounded-lg border border-[#d89c98] bg-white px-3 text-sm font-semibold text-[#8f2c24] disabled:opacity-50"
+                >
+                  Retry same count safely
+                </button>
+              ) : null}
             </div>
           ) : null}
 
@@ -403,7 +507,7 @@ export function CounterScreen({
             <button
               type="button"
               onClick={undo}
-              disabled={!lastAction || pending}
+              disabled={!lastAction || pending || retryCount !== null}
               className="min-h-[40px] rounded-xl border border-line bg-white px-3 text-sm font-medium text-ink-muted transition-colors hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 disabled:text-ink-faint"
             >
               Undo the last tap
