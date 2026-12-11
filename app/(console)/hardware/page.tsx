@@ -95,6 +95,44 @@ export default async function HardwarePage() {
         />
       </div>
 
+      <div className="mt-5">
+        <Card>
+          <CardHeader
+            title="Live GPS and LoRa test"
+            description="Test a real ESP32 receiver without a separate HTML file or made-up coordinates."
+          />
+          <div className="grid gap-4 px-5 py-4 text-sm leading-relaxed text-ink-muted lg:grid-cols-[1fr_auto] lg:items-center">
+            <div>
+              <p>
+                Flash the ferry unit with the bench id, power the port station,
+                and open the live test. The receiver appears as soon as the
+                port station forwards its first LoRa packet. The map, GPS
+                accuracy figures, RSSI and SNR all come from the recorded
+                packets — there is no demo feed to switch off.
+              </p>
+              <p className="mt-2 text-xs text-ink-faint">
+                Wi-Fi is set once through the receiver&apos;s setup network, then
+                changed from this Hardware page. It is stored on the ESP32, so
+                changing a router does not require editing or re-uploading the
+                sketch.
+              </p>
+            </div>
+            <a
+              href="/gps-test"
+              className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-brand-500 px-4 text-sm font-semibold text-white hover:bg-brand-600"
+            >
+              Open live hardware test
+            </a>
+          </div>
+          <Footnote>
+            Use <code>BENCH_UNIT_ID</code> and <code>BENCH_DEVICE_NAME</code>
+            in <code>hardware/port_station/config.h</code> to identify the
+            test unit. The operator can mark a known location on the test map
+            to measure GPS error and export the resulting CSV or GPX trace.
+          </Footnote>
+        </Card>
+      </div>
+
       {/*
        * The receiver's network is the head administrator's job. The station
        * administrator sees the state of the board in the card above, and
