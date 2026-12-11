@@ -19,10 +19,11 @@ export const dynamic = "force-dynamic";
  */
 export default async function HardwarePage() {
   const session = await auth();
+  const canManageReceiverNetwork = isMasterAdmin(session?.user?.role);
   const [ferries, gpsLogs, receivers] = await Promise.all([
     getFerries(),
     getGpsLogs(50),
-    getPortStations(),
+    getPortStations({ includeCommands: canManageReceiverNetwork }),
   ]);
 
   /*
@@ -138,7 +139,7 @@ export default async function HardwarePage() {
        * administrator sees the state of the board in the card above, and
        * nothing that could change it.
        */}
-      {isMasterAdmin(session?.user?.role) ? (
+      {canManageReceiverNetwork ? (
         <div className="mt-5">
           <ReceiverNetworkPanel receivers={receivers} />
         </div>

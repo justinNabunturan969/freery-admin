@@ -413,7 +413,29 @@ export interface PortStationRow {
  * asked of it, because then the administrator has to see that the request is
  * still waiting.
  */
-export async function getPortStations(): Promise<PortStationRow[]> {
+export async function getPortStations(
+  options: { includeCommands?: boolean } = {},
+): Promise<PortStationRow[]> {
+  if (options.includeCommands === false) {
+    const rows = await query<{
+      stationId: string;
+      wifiSsid: string | null;
+      wifiStatus: string | null;
+      wifiIp: string | null;
+      lastSeenAt: string | null;
+    }>(
+      `SELECT "stationId", "wifiSsid", "wifiStatus", "wifiIp", "lastSeenAt"
+       FROM "PortStation"
+       ORDER BY "lastSeenAt" DESC NULLS LAST, "stationId"`,
+    );
+
+    return rows.map((row) => ({
+      ...row,
+      wifiStatus: (row.wifiStatus ?? null) as ReceiverWifiStatus | null,
+      command: null,
+    }));
+  }
+
   const rows = await query<{
     stationId: string;
     wifiSsid: string | null;
@@ -875,7 +897,7 @@ export async function getOverviewStats(): Promise<OverviewStats> {
        (SELECT count(*)::int FROM "Station" WHERE "isOpen") AS "stationsOpen",
        (SELECT count(*)::int FROM "Station") AS "stationsTotal",
        (SELECT COALESCE(sum(
-          LEAST(f.capacity, GREATEST(0, f.capacity - COALESCE(pc.onBoard, 0)))
+          LEAST(f.capacity, GREATEST(0, f.capacity - COALESCE(pc."onBoard", 0)))
         ), 0)::int
         FROM "Ferry" f
         LEFT JOIN (
