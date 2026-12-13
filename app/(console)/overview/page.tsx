@@ -219,20 +219,23 @@ export default async function OverviewPage({
                 }))}
               />
             ) : null}
-            <EditPassengerPanel
-              lines={manifestLines}
-              stations={stations.map((station) => ({
-                id: station.id,
-                name: station.name,
-              }))}
-              ferries={ferries.map((ferry) => ({
-                id: ferry.id,
-                name: ferry.name,
-              }))}
-              canEdit={canEdit}
-            />
-            <RecentActivityCard activity={activity} />
           </div>
+        </div>
+
+        <div className="grid gap-4 lg:grid-cols-2">
+          <EditPassengerPanel
+            lines={manifestLines}
+            stations={stations.map((station) => ({
+              id: station.id,
+              name: station.name,
+            }))}
+            ferries={ferries.map((ferry) => ({
+              id: ferry.id,
+              name: ferry.name,
+            }))}
+            canEdit={canEdit}
+          />
+          <RecentActivityCard activity={activity} />
         </div>
       </div>
     </>
