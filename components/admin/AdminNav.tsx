@@ -34,7 +34,7 @@ export const ADMIN_LINKS: AdminLink[] = [
     tab: "stations",
   },
   { path: "/sessions", href: "/sessions", label: "Sessions" },
-  { path: "/ide", href: "/ide", label: "IDE" },
+  { path: "/hardware", href: "/hardware", label: "Hardware test" },
   { path: "/logs", href: "/logs", label: "Logs" },
   { path: "/accounts", href: "/accounts", label: "Accounts" },
 ];
@@ -58,7 +58,7 @@ export const COUNTER_LINKS: AdminLink[] = [
   { path: "/counter", href: "/counter", label: "Count" },
   { path: "/sessions", href: "/sessions", label: "Sessions" },
   { path: "/gps-test", href: "/gps-test", label: "GPS test" },
-  { path: "/hardware", href: "/hardware", label: "Hardware" },
+  { path: "/hardware", href: "/hardware", label: "Hardware test" },
   { path: "/logs", href: "/logs", label: "Logs" },
   { path: "/accounts", href: "/accounts", label: "Accounts" },
 ];

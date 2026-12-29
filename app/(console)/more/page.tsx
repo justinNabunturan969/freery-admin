@@ -37,9 +37,8 @@ export default function MorePage() {
     },
     {
       href: "/hardware",
-      title: "Hardware",
-      description:
-        "The signal strength, the packet success rate and the state of the port station.",
+      title: "Hardware test",
+      description: "Open the receiver dashboard using its URL.",
     },
     {
       href: "/logs",
