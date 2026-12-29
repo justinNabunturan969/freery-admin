@@ -12,6 +12,7 @@ import {
 } from "@/lib/preview";
 import { FLEET_CHANGED_EVENT } from "@/lib/fleetEvents";
 import { RouteDiagram } from "./RouteDiagram";
+import { FleetTelemetry } from "@/components/gps/FleetTelemetry";
 
 /**
  * The live preview of the fleet.
@@ -124,6 +125,7 @@ export function LiveFleetPreview({ className = "" }: { className?: string }) {
           orientation="auto"
           loading={!snapshot}
         />
+        {snapshot && <FleetTelemetry ferries={ferries} telemetry={snapshot.telemetry ?? []} />}
 
         {/*
           A boat that is not on the line is never hidden without a reason.

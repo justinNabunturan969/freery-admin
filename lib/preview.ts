@@ -62,6 +62,20 @@ export interface FleetSnapshot {
   servedAt: string;
   ferries: PreviewFerry[];
   stations: PreviewStation[];
+  telemetry?: FerryTelemetry[];
+}
+
+export interface FerryTelemetry {
+  ferryId: number;
+  lat: number;
+  lon: number;
+  speed: number;
+  seq: number;
+  rssi: number | null;
+  snr: number | null;
+  hdop: number | null;
+  sats: number | null;
+  receivedAt: string;
 }
 
 /* -------------------------------------------------------------------------- */

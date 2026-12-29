@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { query } from "@/lib/db";
-import type { PreviewFerry, PreviewStation } from "@/lib/preview";
+import type { FerryTelemetry, PreviewFerry, PreviewStation } from "@/lib/preview";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -43,11 +43,20 @@ export async function GET() {
      ORDER BY "order"`,
   );
 
+  const telemetry = await query<FerryTelemetry>(
+    `SELECT DISTINCT ON (g."ferryId")
+       g."ferryId", g.lat, g.lon, g.speed, g.seq, g.rssi, g.snr, g.hdop, g.sats, g."receivedAt"
+     FROM "GpsLog" g
+     WHERE g."ferryId" IS NOT NULL
+     ORDER BY g."ferryId", g."receivedAt" DESC, g.id DESC`,
+  );
+
   return NextResponse.json(
     {
       servedAt: new Date().toISOString(),
       ferries,
       stations,
+      telemetry,
     },
     { headers: { "cache-control": "no-store" } },
   );
