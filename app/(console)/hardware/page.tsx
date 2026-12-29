@@ -4,6 +4,7 @@ import { Card, CardHeader, Footnote } from "@/components/ui/primitives";
 import { Meter, StatCard, StatusPill, formatDateTime, timeAgo } from "@/components/ui/stats";
 import { PageHeader } from "@/components/admin/PageHeader";
 import { ReceiverNetworkPanel } from "@/components/admin/ReceiverNetworkPanel";
+import { BenchDashboardLink } from "@/components/admin/BenchDashboardLink";
 import { isMasterAdmin } from "@/lib/mode";
 
 export const dynamic = "force-dynamic";
@@ -94,6 +95,18 @@ export default async function HardwarePage() {
           value={strongest?.lastRssi !== null && strongest ? `${strongest.lastRssi} dBm` : "no data"}
           hint={strongest ? `On ${strongest.name}` : "No RSSI has been reported yet"}
         />
+      </div>
+
+      <div className="mt-5">
+        <Card>
+          <CardHeader title="Standalone bench sketches" description="Test the supplied sender and receiver directly on two ESP32 boards." />
+          <p className="px-5 pt-4 text-sm text-ink-muted">
+            Build or upload from PowerShell using <code>hardware/bench.ps1</code>.
+            The receiver dashboard opens on the same Wi-Fi network. These sketches
+            use a direct LoRa link and do not populate the database-backed live GPS test.
+          </p>
+          <BenchDashboardLink />
+        </Card>
       </div>
 
       <div className="mt-5">

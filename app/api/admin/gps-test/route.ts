@@ -4,6 +4,7 @@ import { getGpsDevices, getReceiverAnalysis, removeReceiver } from "@/lib/querie
 import { isMasterAdmin } from "@/lib/mode";
 import type { ReceiverAnalysis } from "@/lib/accuracy";
 import { formatDateTime } from "@/lib/format";
+import { readBenchTelemetry } from "@/lib/bench-telemetry";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -57,6 +58,10 @@ export async function DELETE(request: Request) {
 
 export async function GET(request: Request) {  const session = await auth();
   if (!session?.user) return fail("Not signed in", 401);
+
+  if (new URL(request.url).searchParams.get("source") === "bench") {
+    return ok(await readBenchTelemetry(), { headers: { "Cache-Control": "no-store" } });
+  }
 
   const { searchParams } = new URL(request.url);
   const format = searchParams.get("format") ?? "json";

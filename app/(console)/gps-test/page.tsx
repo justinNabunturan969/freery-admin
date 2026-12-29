@@ -8,6 +8,7 @@ import {
 } from "@/components/ui/primitives";
 import { PageHeader } from "@/components/admin/PageHeader";
 import { GpsTest } from "@/components/gps/GpsTest";
+import { BenchLive } from "@/components/gps/BenchLive";
 
 export const dynamic = "force-dynamic";
 
@@ -195,6 +196,7 @@ export default async function GpsTestPage({
         </form>
       </Card>
 
+      <BenchLive />
       <GpsTest
         deviceId={deviceId}
         hours={hours}
