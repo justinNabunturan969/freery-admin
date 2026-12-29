@@ -196,7 +196,7 @@ export default async function GpsTestPage({
         </form>
       </Card>
 
-      <BenchLive />
+      {process.env.BENCH_RECEIVER_URL ? <BenchLive /> : null}
       <GpsTest
         deviceId={deviceId}
         hours={hours}

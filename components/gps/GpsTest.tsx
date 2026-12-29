@@ -467,7 +467,7 @@ export function GpsTest({
       <Card className="mb-4">
         <CardHeader
           title="Connect a GPS"
-          description="Name the receiver you are testing. It appears on the map the moment it sends its first position."
+          description="Choose a reporting receiver or enter its name. New positions appear automatically on the map."
         />
         <div className="px-5 pb-4">
           <form
