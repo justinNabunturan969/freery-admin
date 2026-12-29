@@ -163,11 +163,15 @@ function clockTime(iso: string | null): string {
 export function GpsTest({
   deviceId,
   hours,
+  basePath = "/gps-test",
+  liveSummary = false,
   viewerRole = "STAFF",
   initial,
 }: {
   deviceId: string | null;
   hours: number | null;
+  basePath?: string;
+  liveSummary?: boolean;
   /** The role of the signed in account. */
   viewerRole?: string;
   initial: BenchInitial;
@@ -271,17 +275,17 @@ export function GpsTest({
       const query = new URLSearchParams();
       query.set("deviceId", clean);
       if (hours) query.set("hours", String(hours));
-      router.replace(`/gps-test?${query.toString()}`, { scroll: false });
+      router.replace(`${basePath}?${query.toString()}`, { scroll: false });
     },
-    [hours, router],
+    [basePath, hours, router],
   );
 
   const disconnect = useCallback(() => {
     const query = new URLSearchParams();
     if (hours) query.set("hours", String(hours));
     const search = query.toString();
-    router.replace(`/gps-test${search ? `?${search}` : ""}`, { scroll: false });
-  }, [hours, router]);
+    router.replace(`${basePath}${search ? `?${search}` : ""}`, { scroll: false });
+  }, [basePath, hours, router]);
 
   const fixes = analysis?.fixes ?? [];
 
@@ -424,7 +428,7 @@ export function GpsTest({
     const query = new URLSearchParams();
     query.set("deviceId", id);
     if (hours) query.set("hours", String(hours));
-    router.replace(`/gps-test?${query.toString()}`, { scroll: false });
+    router.replace(`${basePath}?${query.toString()}`, { scroll: false });
   };
 
   /*
@@ -689,6 +693,17 @@ export function GpsTest({
               {offline ? " · the console cannot be reached" : ""}
             </span>
           </div>
+
+          {liveSummary && (
+            <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <StatCard label="Distance travelled" value={analysis ? kilometres(analysis.totalDistanceM) : "—"} />
+              <StatCard label="Last packet" value={ago(receiver?.lastSeenAt ?? null, now)} />
+              <StatCard label="Latitude" value={receiver?.lat?.toFixed(6) ?? "—"} />
+              <StatCard label="Longitude" value={receiver?.lon?.toFixed(6) ?? "—"} />
+              <StatCard label="RSSI" value={receiver?.rssi ?? "—"} unit={receiver?.rssi != null ? "dBm" : undefined} />
+              <StatCard label="SNR" value={receiver?.snr?.toFixed(2) ?? "—"} unit={receiver?.snr != null ? "dB" : undefined} />
+            </div>
+          )}
 
           {receiver ? (
             <ReceiverMap

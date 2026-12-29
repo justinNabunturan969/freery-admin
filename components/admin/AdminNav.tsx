@@ -34,8 +34,7 @@ export const ADMIN_LINKS: AdminLink[] = [
     tab: "stations",
   },
   { path: "/sessions", href: "/sessions", label: "Sessions" },
-  { path: "/gps-test", href: "/gps-test", label: "GPS test" },
-  { path: "/hardware", href: "/hardware", label: "Hardware" },
+  { path: "/ide", href: "/ide", label: "IDE" },
   { path: "/logs", href: "/logs", label: "Logs" },
   { path: "/accounts", href: "/accounts", label: "Accounts" },
 ];
