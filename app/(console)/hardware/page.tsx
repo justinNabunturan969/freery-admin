@@ -5,8 +5,6 @@ import { Meter, StatCard, StatusPill, formatDateTime, timeAgo } from "@/componen
 import { PageHeader } from "@/components/admin/PageHeader";
 import { ReceiverNetworkPanel } from "@/components/admin/ReceiverNetworkPanel";
 import { BenchDashboardLink } from "@/components/admin/BenchDashboardLink";
-import { SenderInstaller } from "@/components/admin/SenderInstaller";
-import { ReceiverInstaller } from "@/components/admin/ReceiverInstaller";
 import { isMasterAdmin } from "@/lib/mode";
 
 export const dynamic = "force-dynamic";
@@ -97,20 +95,6 @@ export default async function HardwarePage() {
           value={strongest?.lastRssi !== null && strongest ? `${strongest.lastRssi} dBm` : "no data"}
           hint={strongest ? `On ${strongest.name}` : "No RSSI has been reported yet"}
         />
-      </div>
-
-      <div className="mt-5">
-        <Card>
-          <CardHeader title="Install receiver firmware" description="Flash a prepared ESP32 receiver image from this browser." />
-          <ReceiverInstaller />
-        </Card>
-      </div>
-
-      <div className="mt-5">
-        <Card>
-          <CardHeader title="Install sender firmware" description="Flash a classic ESP32 sender directly from this browser." />
-          <SenderInstaller />
-        </Card>
       </div>
 
       <div className="mt-5">
